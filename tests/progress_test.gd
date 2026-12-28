@@ -94,7 +94,11 @@ func _process(_dt: float) -> bool:
 	game.begin()
 	game.enemies = [game.mk_enemy("base", 200, 0, 9999.0, {"cd": 99.0, "spawn": 99.0, "elite": false})]
 	game.worm.heat = 90.0
-	game.mouse = Vector2(1200, 700)
+	# сразу под землёй: на старте червь ещё в воздухе и остывает медленно
+	game.worm.y = game.surface_at(game.worm.x) + 250
+	game.worm.a = 0.0
+	game.worm.air = false
+	game.mouse = Vector2(1200, 560)
 	tick(60)
 	check(game.worm.heat < 56.0, "под землёй червь остывает быстро")
 

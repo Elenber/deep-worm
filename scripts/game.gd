@@ -11,6 +11,7 @@ const META_PATH := "user://deepworm-meta.json"
 
 @onready var ui = $UI
 
+const Pump := preload("res://scripts/pump.gd")
 const Art := preload("res://scripts/art.gd")
 
 var font_title: Font = preload("res://assets/fonts/RussoOne-Regular.ttf")
@@ -54,6 +55,9 @@ var shards: Array = []   # осколки этого забега
 var shard_due := false   # за элитную базу: выдать на линьке
 var under_t := 0.0       # сколько червь копит удар под землёй
 var beams: Array = []    # следы рельсы
+var decoys: Array = []   # стук приманок: {x, y, t}
+var heart_used := false
+var hidden_mod := ""     # модуль, который на линьке показан закрытым
 var radio_t := -99.0
 var radio_last := ""
 var said := {}           # что уже сказано в этом бою с боссом
@@ -163,6 +167,16 @@ func shard_offer() -> Array:
 	keys.shuffle()
 	return keys.slice(0, 2)
 
+func pump_boss() -> bool:
+	return shaft != "" and Data.SHAFTS[shaft].get("boss", "") == "pump"
+
+func boss_name() -> String:
+	return "Насос" if pump_boss() else "Бур-комбайн"
+
+## Какой набор реплик у боя: скважина, стволы с комбайном, Насос.
+func story_id() -> int:
+	return 2 if pump_boss() else int(shaft != "")
+
 func biome_id() -> int:
 	return Data.SHAFTS[shaft].biomes[(layer - 1) % Data.SHAFT_LAYERS] if shaft != "" else (layer - 1) % Data.BIOMES.size()
 
@@ -174,7 +188,8 @@ func radio(ev: String) -> void:
 	if (solo and said.has(ev)) or (not solo and now - radio_t < 20.0):
 		return
 	said[ev] = true
-	var pool: Array = Story.RADIO[ev][int(shaft != "")].filter(func(t): return t != radio_last)
+	var from := ev + "_pump" if solo and pump_boss() else ev
+	var pool: Array = Story.RADIO[from][int(shaft != "")].filter(func(t): return t != radio_last)
 	if pool.is_empty():
 		return
 	radio_t = now
@@ -207,22 +222,14 @@ func gen_world(ore_boost: bool) -> void:
 	var ore_t := 0.66 if ore_boost else 0.73
 	for x in GW:
 		surf[x] = floori(58 + Data.fbm(x / 60.0, 0, seed_v) * 40 - 20)
-	for y in GH:
-		for x in GW:
-			var m := 0
-			var s := surf[x]
-			if y >= GH - 3:
-				m = 5
-			elif y >= s:
-				var d := y - s
-				m = 1 if d < 10 + Data.fbm(x / 20.0, 1, seed_v) * 8 else 2
-				if Data.fbm(x / 26.0, y / 26.0, seed_v + 5) > 0.62 and d > 6:
-					m = 3
-				if Data.fbm(x / 9.0, y / 9.0, seed_v + 9) > ore_t and d > 4:
-					m = 4
-				if Data.fbm(x / 34.0, y / 18.0, seed_v + 13) > 0.68 and d > 25:
-					m = 0
-			grid[y * GW + x] = m
+	# строки независимы: считаем их на всех ядрах, иначе перед слоем заметная пауза
+	var rows: Array = []
+	rows.resize(GH)
+	var job := WorkerThreadPool.add_group_task(func(y: int): rows[y] = gen_row(y, ore_t), GH, -1, true)
+	WorkerThreadPool.wait_for_group_task_completion(job)
+	grid.clear()
+	for r in rows:
+		grid.append_array(r)
 	if shaft == "crystal":
 		grow_crystals()
 	var tops := PackedFloat32Array()
@@ -234,6 +241,25 @@ func gen_world(ore_boost: bool) -> void:
 	for x in GW:
 		sand_active[x] = 30
 	dirty = true
+
+func gen_row(y: int, ore_t: float) -> PackedByteArray:
+	var row := PackedByteArray()
+	row.resize(GW)
+	for x in GW:
+		var d := y - surf[x]
+		var m := 0
+		if y >= GH - 3:
+			m = 5
+		elif d < 0 or (d > 25 and Data.fbm(x / 34.0, y / 18.0, seed_v + 13) > 0.68):
+			m = 0
+		elif d > 4 and Data.fbm(x / 9.0, y / 9.0, seed_v + 9) > ore_t:
+			m = 4
+		elif d > 6 and Data.fbm(x / 26.0, y / 26.0, seed_v + 5) > 0.62:
+			m = 3
+		else:
+			m = 1 if d < 10 + Data.fbm(x / 20.0, 1, seed_v) * 8 else 2
+		row[x] = m
+	return row
 
 ## Кристальный ствол: друзы торчат на поверхности и служат то укрытием, то миной.
 func grow_crystals() -> void:
@@ -300,9 +326,9 @@ func solid_at(px: float, py: float) -> bool:
 
 # ---------- создание ----------
 func mk_seg(t: String) -> Dictionary:
-	var mx := 90.0 if t == "armor" or t == "living" else 30.0
+	var mx := 90.0 if Data.ARMOR.has(t) else 30.0
 	return {"t": t, "pw": 1.0, "hp": mx, "max": mx, "cd": randf(), "x": 0.0, "y": 0.0, "air": false,
-		"sh": 40.0 if t == "shield" else 0.0, "shT": 0.0, "beam": null, "fx": 0.0, "fy": 0.0}
+		"ch": 0.0, "save": 0, "sh": 40.0 if t == "shield" or t == "mirror" else 0.0, "shT": 0.0, "beam": null, "fx": 0.0, "fy": 0.0}
 
 func can_weld(i: int, j: int) -> bool:
 	var a = seg_at(i)
@@ -367,7 +393,7 @@ func mk_enemy(k: String, x: float, y: float, hp: float, extra := {}) -> Dictiona
 
 func start_layer() -> void:
 	gen_world(route == "ore")
-	enemies = []; bullets = []; parts = []; texts = []; tails = []; warns = []; rings = []; beams = []
+	enemies = []; bullets = []; parts = []; texts = []; tails = []; warns = []; rings = []; beams = []; decoys = []
 	said = {}
 	under_t = 0.0
 	var w := worm
@@ -400,7 +426,7 @@ func start_layer() -> void:
 	if boss_l:
 		var x := WW / 2.0 + 600
 		var hp := 900.0 + layer * 150
-		enemies.append(mk_enemy("boss", x, surface_at(x), hp, {"dir": -1.0, "st": "move", "t": Data.BOSS_FIRST_MOVE, "cd": 2.0, "spawn": 6.0, "open": false, "ramT": 0.0, "fall": 0.0}))
+		enemies.append(Pump.make(self, x, hp) if pump_boss() else mk_enemy("boss", x, surface_at(x), hp, {"dir": -1.0, "st": "move", "t": Data.BOSS_FIRST_MOVE, "cd": 2.0, "spawn": 6.0, "open": false, "ramT": 0.0, "fall": 0.0, "pump": false}))
 	for i in (0 if tut_l else 2 + layer):
 		enemies.append(mk_tank(place.call()))
 	if not tut_l:
@@ -421,11 +447,13 @@ func start_layer() -> void:
 		carve(x, y, 4, false)
 	tutor.stop()
 	var place_name: String = Data.SHAFTS[shaft].n if shaft != "" else "цель: Бур-комбайн"
+	var known: bool = meta.get("seen", {}).has("pump_work" if pump_boss() else "boss_move")
+	var how := "Перегрызи три трубы под землёй, потом бей снизу" if pump_boss() else "Дождись, пока он застрянет, и бей в днище снизу"
 	ui.set_layer_text("обучение" if tut_l else "%d/%d · %s" % [layer, run_layers, place_name])
 	if tut_l:
 		tutor.start()
 	elif boss_l:
-		ui.flash("Бур-комбайн! Дождись, пока он застрянет, и бей в днище снизу" if meta.get("seen", {}).has("boss_move") else "Бур-комбайн!", 3.5)
+		ui.flash(boss_name() + "! " + (how if known else ""), 3.5)
 		radio("boss")
 	else:
 		ui.flash("Слой %d/%d: %s\n%s" % [layer, run_layers, biome.name, Story.LAYER[biome_id()]], 3.5)
@@ -497,20 +525,20 @@ func say(x: float, y: float, s: String, big := false, col = null, key = null, ad
 
 func ore_mult() -> float:
 	var m := 1.0
-	var run := 0
-	for s in worm.segs:
-		if s.t == "magnet":
-			m += 0.4 * s.pw
-			run += 1
-			if run == 3:
-				m += 0.4
-		else:
-			run = 0
-		if s.t == "living":
-			m += 0.4
-		if s.t == "sonar":
-			m += 0.25 * s.pw
-	return m
+	var tri := runs()
+	var triple := false
+	for i in worm.segs.size():
+		var s: Dictionary = worm.segs[i]
+		match s.t:
+			"magnet":
+				m += 0.4 * s.pw
+				triple = triple or tri[i]
+			"living": m += 0.4
+			"sonar": m += 0.25 * s.pw
+			"depth": m += 0.25
+	if triple:
+		m += 0.4
+	return m * (0.7 if has_shard("mend") else 1.0)
 
 func carve(px: float, py: float, r: int, collect: bool) -> int:
 	var cx := floori(px / C)
@@ -534,6 +562,8 @@ func carve(px: float, py: float, r: int, collect: bool) -> int:
 	if collect and ore > 0:
 		worm.ore += ore * 0.25 * ore_mult()
 		for s in worm.segs:
+			if has_shard("mend"):
+				s.hp = minf(s.max, s.hp + ore * 0.2)
 			if s.t == "living":
 				var add := minf(ore * 0.12, Data.LIVING_MAX - s.max)
 				s.max += add
@@ -560,19 +590,25 @@ func explode(x: float, y: float, r: float, dmg: float, friendly := false) -> voi
 func runs() -> Array:
 	return runs_of(worm.segs)
 
+## С осколком «Через одного» в тройку входят и модули, стоящие через один чужой.
 func runs_of(s: Array) -> Array:
+	var reach := 2 if has_shard("weave") else 1
 	var res: Array = []
 	res.resize(s.size())
 	res.fill(false)
-	var i := 0
-	while i < s.size():
-		var j := i
-		while j + 1 < s.size() and s[j + 1].t == s[i].t:
-			j += 1
-		if j - i >= 2:
-			for k in range(i, j + 1):
-				res[k] = true
-		i = j + 1
+	var used := {}
+	for i in s.size():
+		if used.has(i):
+			continue
+		var group := [i]
+		for j in range(i + 1, s.size()):
+			if s[j].t == s[i].t:
+				group.append(j)
+			elif j - group[-1] >= reach:
+				break
+		for k in group:
+			used[k] = true
+			res[k] = group.size() >= 3
 	return res
 
 func seg_at(i: int):
@@ -583,10 +619,13 @@ func seg_dr(i: int) -> float:
 	var dr := 1.0
 	var a = seg_at(i - 1)
 	var b = seg_at(i + 1)
-	if a and (a.t == "armor" or a.t == "living"):
+	if a and Data.ARMOR.has(a.t):
 		dr *= 1.0 - 0.3 * a.pw
-	if b and (b.t == "armor" or b.t == "living"):
+	if b and Data.ARMOR.has(b.t):
 		dr *= 1.0 - 0.3 * b.pw
+	for q in [a, b]:
+		if q and q.t == "saver":
+			dr *= 1.0 - 0.1 * q.save
 	if worm.segs[i].t == "armor" and i < tri_cache.size() and tri_cache[i]:
 		dr *= 0.5
 	return dr
@@ -594,7 +633,7 @@ func seg_dr(i: int) -> float:
 func shield_for(i: int):
 	for k in [i, i - 1, i + 1]:
 		var q = seg_at(k)
-		if q and q.t == "shield" and q.sh > 0:
+		if q and (q.t == "shield" or q.t == "mirror") and q.sh > 0:
 			return q
 	return null
 
@@ -602,11 +641,18 @@ func hit_seg(i: int, d: float) -> void:
 	if i >= worm.segs.size():
 		return
 	var s: Dictionary = worm.segs[i]
+	if s.t == "spikes" and s.cd <= 0:
+		s.cd = 0.5
+		snd.play("flak", far(s.x, s.y))
+		for k in 10:
+			var v := Vector2.from_angle(k * TAU / 10 + randf() * 0.4) * 560
+			bullets.append(mk_bullet(s.x, s.y, v.x, v.y, true, 5, 0.45))
 	d *= seg_dr(i)
 	var sh = shield_for(i)
 	if sh:
 		var a := minf(sh.sh, d)
 		sh.sh -= a
+		sh.ch += a
 		sh.shT = 2.0
 		d -= a
 		burst(s.x, s.y, 3, Color("#8fe9ff"), 100, 0.25)
@@ -639,6 +685,12 @@ func hit_head(d: float, by := "огонь врагов") -> void:
 	if tutor.on:
 		worm.hp = maxf(worm.hp, 25.0)
 	hurt_by = by
+	if worm.hp <= 0 and has_shard("heart") and not heart_used and worm.segs.size() >= 2:
+		heart_used = true
+		worm.segs.resize(worm.segs.size() / 2)
+		worm.hp = worm.max * 0.35
+		snd.play("lost")
+		ui.flash("Второе сердце: хвост отдан, червь жив", 2.5)
 	snd.play("hurt")
 	shake = maxf(shake, 5)
 	burst(worm.x, worm.y, 5, Color("#ed629f"), 140, 0.3)
@@ -782,11 +834,22 @@ func update(dt: float) -> void:
 			snd.play("steam")
 			ui.flash("Перегрев! Ныряй остывать")
 			tutor.hint("heat")
+			if has_shard("flare"):
+				rings.append({"x": w.x, "y": w.y, "l": 1.0, "r": 180.0})
+				burst(w.x, w.y, 40, Color("#ffb347"), 420, 0.6)
+				snd.play("boom")
+				for e in enemies.duplicate():
+					if e.k != "chest" and Vector2(e.x - w.x, e.y - w.y).length() < 180:
+						dmg_enemy(e, 45)
+				hit_head(5, "взрыв")
+				if not running:
+					return
 		w.heat = 100.0
 	if w.oh and w.heat < 40:
 		w.oh = false
 	if not w.air:
-		var tr: float = H.turn * (0.75 if use_boost else 1.0)
+		var grip: bool = w.segs.any(func(s): return s.t == "anchor")
+		var tr: float = H.turn * ((1.5 if grip else 0.75) if use_boost else 1.0)
 		w.a += clampf(da, -tr * dt, tr * dt)
 		var rock := carve(w.x + cos(w.a) * 10, w.y + sin(w.a) * 10, 4, true)
 		if shaft == "sand":
@@ -910,7 +973,27 @@ func update(dt: float) -> void:
 			for n in [seg_at(i - 1), seg_at(i + 1)]:
 				if n and n.t == "armor":
 					n.hp = minf(n.max, n.hp + 4 * s.pw * dt)
-		if s.t == "shield":
+		match s.t:
+			"spikes": s.cd -= dt
+			"decoy":
+				s.cd -= dt
+				if s.cd <= 0 and buried(s):
+					s.cd = 9.0
+					decoys.append({"x": s.x, "y": s.y, "t": 5.0})
+			"cutter":
+				if buried(s):
+					for e in enemies:
+						if e.k != "chest" and e.k != "boss" and Vector2(e.x - s.x, e.y - s.y).length() < 34:
+							dmg_enemy(e, 70 * s.pw * dt)
+			"mirror":
+				if s.ch >= 8:
+					var foe = foe_near(s.x, s.y, 420)
+					if foe:
+						dmg_enemy(foe, s.ch * 4 * s.pw)
+						beams.append({"a": Vector2(s.x, s.y), "b": Vector2(foe.x, foe.y - hb(foe)[2]), "l": 1.0})
+						snd.play("laser", far(s.x, s.y))
+						s.ch = 0.0
+		if s.t == "shield" or s.t == "mirror":
 			s.shT -= dt
 			if s.shT <= 0:
 				s.sh = minf(40.0 * s.pw, s.sh + 8 * s.pw * dt)
@@ -927,11 +1010,33 @@ func update(dt: float) -> void:
 				rate *= 1.0 + 0.6 * n.pw
 			if n and (n.t == "cooler" or n.t == "reactor"):
 				hm *= 1.0 - 0.5 * n.pw
+			if n and n.t == "saver":
+				rate *= 1.0 + 0.15 * n.save
 		if i < tri_cache.size() and tri_cache[i]:
 			rate *= 1.5
 		if i == w.segs.size() - 1 and has_shard("sting"):
 			rate *= 2.0
 		s.cd -= dt * rate
+		if s.t == "hive":
+			if buried(s):
+				s.ch = minf(6.0, s.ch + dt * rate)
+			elif s.ch >= 1.0 and s.cd <= 0:
+				var foe = foe_near(s.x, s.y, 620)
+				if foe:
+					s.ch -= 1.0
+					s.cd = 0.1
+					var up := Vector2.from_angle(-PI / 2 + (randf() - 0.5) * 1.6) * 300
+					bullets.append(mk_bullet(s.x, s.y, up.x, up.y, true, 20 * s.pw, 3, {"hom": foe, "rk": true}))
+					snd.play("rocket", far(s.x, s.y))
+					w.heat += Data.MODS.hive.heat * hm
+			continue
+		if s.t == "depth" and buried(s):
+			var mole = foe_near(s.x, s.y, 520, "digger")
+			if mole and s.cd <= 0:
+				s.cd = 1.6
+				bullets.append(mk_bullet(s.x, s.y, 0, -200, true, 26 * s.pw, 3, {"hom": mole, "rk": true}))
+				w.heat += Data.MODS.depth.heat * hm
+			continue
 		var deep: bool = s.t == "rocket" or s.t == "swarm"  # стреляет и из-под земли
 		if not deep and not s.air:
 			continue
@@ -940,7 +1045,7 @@ func update(dt: float) -> void:
 			"rocket", "swarm", "rail": rng = 620.0
 			"flak": rng = 260.0
 			"laser": rng = 300.0
-			"mines": rng = 9999.0
+			"mines", "depth": rng = 9999.0
 		var best = null
 		var bd := rng
 		for e in enemies:
@@ -959,7 +1064,7 @@ func update(dt: float) -> void:
 			continue
 		if s.cd > 0:
 			continue
-		if s.t == "mines":
+		if s.t == "mines" or s.t == "depth":
 			bullets.append(mk_bullet(s.x, s.y, w.vx * 0.2, 40, true, 22 * s.pw, 3, {"bomb": true}))
 			s.cd = 1.6
 			w.heat += Data.MODS.mines.heat * hm
@@ -1038,11 +1143,13 @@ func update(dt: float) -> void:
 			"bunker":
 				e.y = surface_at(e.x)
 				e.cd -= dt
-				if not w.air and e.cd <= 0 and absf(w.x - e.x) < 420:
+				var lure = decoy_near(e.x, 420)
+				var aim: Dictionary = lure if lure else w
+				if (lure or not w.air) and e.cd <= 0 and absf(aim.x - e.x) < 420:
 					e.cd = maxf(1.6, 3.2 - layer * 0.2)
 					var T := 1.2
-					var vx: float = (w.x - e.x) / T
-					var vy: float = (w.y - (e.y - 14)) / T - 0.5 * 600 * T
+					var vx: float = (aim.x - e.x) / T
+					var vy: float = (aim.y - (e.y - 14)) / T - 0.5 * 600 * T
 					bullets.append(mk_bullet(e.x, e.y - 14, vx, vy, false, 12, 3, {"mortar": true}))
 				if Vector2(w.x - e.x, w.y - (e.y - 10)).length() < 30:
 					dmg_enemy(e, H.ram * dt, "ram")
@@ -1051,6 +1158,10 @@ func update(dt: float) -> void:
 				e.cd -= dt
 				var dx := absf(w.x - e.x)
 				var under: bool = not w.air and w.y > e.y
+				var lure = decoy_near(e.x, 450)
+				if lure and e.cd <= 0:
+					e.cd = 4.0
+					warns.append({"x": lure.x, "y": lure.y, "t": 1.3})
 				var near: bool = dx < 90 and not has_shard("quiet")
 				if e.cd <= 0 and under and (near or (dx < 200 and boost)):
 					e.cd = 4.0
@@ -1139,6 +1250,8 @@ func update(dt: float) -> void:
 			ui.flash("Элитная база разрушена! +2 жетона и осколок на линьке" if e.elite else "База уничтожена!")
 			shake = 16
 			w.ore += 8
+			if has_shard("vein"):
+				lay_vein(e.x, e.y + 120)
 			radio("base")
 			if e.elite:
 				add_tokens(2)
@@ -1148,7 +1261,7 @@ func update(dt: float) -> void:
 			snd.play("bigboom")
 			shake = 30
 			won = true
-			ui.flash("Бур-комбайн уничтожен!")
+			ui.flash(boss_name() + " уничтожен!")
 			add_tokens(4)
 		elif e.k != "chest":
 			burst(e.x, e.y, 12, Color("#ffb347"), 200, 0.5)
@@ -1236,6 +1349,10 @@ func update(dt: float) -> void:
 		q.y -= 16 * dt
 		if q.l <= 0:
 			texts.remove_at(i)
+	for i in range(decoys.size() - 1, -1, -1):
+		decoys[i].t -= dt
+		if decoys[i].t <= 0:
+			decoys.remove_at(i)
 	for i in range(beams.size() - 1, -1, -1):
 		beams[i].l -= dt * 4
 		if beams[i].l <= 0:
@@ -1269,12 +1386,20 @@ func update(dt: float) -> void:
 	for e in enemies:
 		if e.k == "boss":
 			boss_time += dt
-			tutor.hint("boss_stuck" if e.open else ("boss_drill" if e.st == "drill" else "boss_move"))
-			var hint := "— днище закрыто, готовь подкоп"
-			if e.open:
-				hint = "— ЗАСТРЯЛ! Бей в ядро снизу: %d с" % ceili(e.t)
-			elif e.st == "drill":
-				hint = "— бурит, не лезь под бур"
+			var hint := ""
+			if e.pump:
+				var left_p := Pump.alive(e)
+				tutor.hint("pump_open" if e.open else ("pump_blow" if e.st == "drill" else "pump_work"))
+				hint = "— трубы пусты! Бей в ядро снизу: %d с" % ceili(e.t) if e.open else "— целых труб: %d, перегрызи под землёй" % left_p
+				if e.st == "drill":
+					hint = "— выброс! Прочь от труб"
+			else:
+				tutor.hint("boss_stuck" if e.open else ("boss_drill" if e.st == "drill" else "boss_move"))
+				hint = "— днище закрыто, готовь подкоп"
+				if e.open:
+					hint = "— ЗАСТРЯЛ! Бей в ядро снизу: %d с" % ceili(e.t)
+				elif e.st == "drill":
+					hint = "— бурит, не лезь под бур"
 			ui.update_boss(maxf(0, e.hp / e.max), hint)
 			break
 	if left == 0 and running and not tutor.on:
@@ -1289,6 +1414,36 @@ func update(dt: float) -> void:
 			add_tokens(1)
 		if clear_t > 2:
 			open_molt()
+
+## Сегмент ниже поверхности. Своя нора не считается воздухом, в отличие от s.air.
+func buried(s: Dictionary) -> bool:
+	return s.y > surface_at(clampf(s.x, 0, WW - 1.0)) + 20
+
+func foe_near(x: float, y: float, r: float, kind := ""):
+	var best = null
+	for e in enemies:
+		if e.k == "chest" or e.hp <= 0 or (kind != "" and e.k != kind):
+			continue
+		var d := Vector2(e.x - x, e.y - hb(e)[2] - y).length()
+		if d < r:
+			r = d
+			best = e
+	return best
+
+func decoy_near(x: float, r: float):
+	for q in decoys:
+		if absf(q.x - x) < r:
+			return q
+	return null
+
+func lay_vein(x: float, y: float) -> void:
+	var cx := floori(x / C)
+	var cy := floori(y / C)
+	for dy in range(-5, 6):
+		for dx in range(-14, 15):
+			var m := get_cell(cx + dx, cy + dy)
+			if dx * dx / 196.0 + dy * dy / 25.0 <= 1.0 and m != 5 and m != 0:
+				setc(cx + dx, cy + dy, 4)
 
 ## Рельса пробивает землю и всех на линии.
 func fire_rail(from: Vector2, a: float, dmg: float) -> void:
@@ -1318,8 +1473,11 @@ func mk_bullet(x: float, y: float, vx: float, vy: float, friendly: bool, d: floa
 
 func boss_update(e: Dictionary, dt: float) -> void:
 	var w := worm
-	e.t -= dt
-	if e.st == "move":
+	if not e.pump:
+		e.t -= dt
+	if e.pump:
+		Pump.update(self, e, dt)
+	elif e.st == "move":
 		e.x += e.dir * (55 + layer * 3) * dt
 		if e.x < 150 or e.x > WW - 150:
 			e.dir *= -1
@@ -1330,9 +1488,6 @@ func boss_update(e: Dictionary, dt: float) -> void:
 			e.t = Data.BOSS_DRILL
 			pack_ground(e)
 			radio("drill")
-			if shaft == "ash" and enemies.filter(func(q): return q.k == "digger").size() < 2:
-				var dx: float = clampf(e.x + (300 if w.x < e.x else -300), 100, WW - 100)
-				enemies.append(mk_enemy("digger", dx, surface_at(dx) + 260, 40.0 + layer * 8, {"a": 0.0}))
 	elif e.st == "drill":
 		carve(e.x, e.y + 5 + (Data.BOSS_DRILL - e.t) * 6, 3, false)
 		if randf() < 0.5:
@@ -1350,7 +1505,7 @@ func boss_update(e: Dictionary, dt: float) -> void:
 			e.t = Data.BOSS_STUCK
 			e.open = true
 			snd.play("stuck")
-			ui.flash(Story.STUCK[int(shaft != "")], 2.6)
+			ui.flash(Story.STUCK[story_id()], 2.6)
 	elif e.t <= 0:
 		e.st = "move"
 		e.t = Data.BOSS_MOVE
@@ -1374,6 +1529,13 @@ func boss_update(e: Dictionary, dt: float) -> void:
 			e.ramT = 0.5
 	if e.ramT > 0:
 		e.ramT -= dt
+
+## Пепельный ствол: босса охраняют копатели, не больше двух сразу.
+func guard(e: Dictionary) -> void:
+	if shaft != "ash" or enemies.filter(func(q): return q.k == "digger").size() >= 2:
+		return
+	var dx: float = clampf(e.x + (300 if worm.x < e.x else -300), 100, WW - 100)
+	enemies.append(mk_enemy("digger", dx, surface_at(dx) + 260, 40.0 + layer * 8, {"a": 0.0}))
 
 ## Комбайн утрамбовывает землю под собой: старые норы не мешают разогнаться для удара.
 func pack_ground(e: Dictionary) -> void:
@@ -1412,7 +1574,7 @@ func belly_strike(prev_y: float, boosted: bool) -> void:
 		dmg_enemy(e, dmg, "core" if core else "breach")
 		if core:
 			strike_fx(e, dmg, boosted)
-			ui.note(Story.CORE_HIT[int(shaft != "")])
+			ui.note(Story.CORE_HIT[story_id()])
 		else:
 			shake = maxf(shake, 8)
 			snd.play("stuck", 500.0, 1.5)
@@ -1539,6 +1701,11 @@ func _draw() -> void:
 		text(T.segs[0].fx, T.segs[0].fy - 26, "подбери: %d с" % ceili(T.t), 12, Color.WHITE, false)
 	# червь
 	draw_tail(w)
+	for q in decoys:
+		for k in 2:
+			var r := fmod(now * 40 + k * 22, 44)
+			draw_arc(Vector2(q.x, q.y), r, 0, TAU, 28, Color(1, 0.56, 0.72, 1.0 - r / 44), 3)
+		draw_circle(Vector2(q.x, q.y), 7, Color("#ff8fb8"))
 	for q in beams:
 		draw_line(q.a, q.b, Color(1, 0.94, 0.48, 0.35 * q.l), 14 * q.l)
 		draw_line(q.a, q.b, Color(1, 1, 0.85, q.l), 4 * q.l)
@@ -1584,7 +1751,7 @@ func _draw() -> void:
 	# метки за краем экрана
 	var sonar := false
 	for s in w.segs:
-		if s.t == "sonar":
+		if s.t == "sonar" or s.t == "depth":
 			sonar = true
 	for e in enemies:
 		if not (e.k == "base" or e.k == "boss" or (sonar and (e.k == "chest" or e.k == "digger"))):
@@ -1735,6 +1902,11 @@ func draw_enemy(e: Dictionary, w: Dictionary) -> void:
 				draw_rect(Rect2(e.x - 10, e.y - 8, 20, 16), Color("#a6ed91"))
 				draw_rect(Rect2(e.x - 10, e.y - 8, 20, 16), Color("#5a3a10"), false, 2)
 		"boss":
+			if e.pump:
+				Pump.draw(self, e, tint, fl)
+				if e.open:
+					aim_marks(e)
+				return
 			if not sprite("boss", at + Vector2(0, 4), 144, true, 0, tint):
 				draw_rect(Rect2(e.x - 62, e.y - 60, 124, 52), white if fl else Color("#39466b"))
 				draw_rect(Rect2(e.x - 66, e.y - 12, 132, 12), Color("#111111"))
@@ -1747,14 +1919,7 @@ func draw_enemy(e: Dictionary, w: Dictionary) -> void:
 				dr = 10.0 + (Data.BOSS_DRILL - e.t) / Data.BOSS_DRILL * 20 + 3 * sin(now * 60)
 			draw_colored_polygon(PackedVector2Array([Vector2(e.x - 14, e.y), Vector2(e.x, e.y + dr), Vector2(e.x + 14, e.y)]), Color("#999999"))
 			if e.open:
-				draw_circle(Vector2(e.x, e.y - 6), 14, Color(0.93, 0.38, 0.62, 0.6 + 0.4 * sin(now * 1000 / 80.0)))
-				# метка точного удара: ширина равна ядру
-				var pt := now * 1000 / 150.0
-				var col := Color(0.65, 0.93, 0.57, 0.65 + 0.35 * sin(pt))
-				for sx in [-Data.BOSS_CORE, Data.BOSS_CORE]:
-					draw_dashed_line(Vector2(e.x + sx, e.y + 6), Vector2(e.x + sx, e.y + 100), col, 3, 6)
-				draw_arc(Vector2(e.x, e.y + 80), 14 + 3 * sin(pt), 0, TAU, 24, col, 3)
-				text(e.x, e.y + 122, "бей снизу ↑", 14, white, false)
+				aim_marks(e)
 			elif e.st == "drill":
 				draw_arc(Vector2(e.x, e.y + 30), 44, 0, PI, 24, Color(0.93, 0.38, 0.62, 0.7), 3)
 				text(e.x, e.y + 98, "бурит — опасно", 12, Color("#ed629f"), false)
@@ -1810,7 +1975,7 @@ func draw_seg(x: float, y: float, s: Dictionary, tri: bool, alpha := 1.0, ang :=
 	if worm_part("seg_" + s.t, p, 42, ang, Color(1, 1, 1, alpha), 22.0):
 		if s.pw > 1.0:
 			draw_arc(p, 21, 0, TAU, 24, Color(1, 1, 1, alpha), 2)
-		if m.has("mix"):
+		if Art.borrowed("seg_" + s.t):
 			draw_arc(p, 21, 0, TAU, 24, Color(m.c, alpha), 3.5)
 		if s.hp < s.max:
 			hp_bar(x, y - 30, 22, s.hp / s.max)
@@ -1825,6 +1990,17 @@ func draw_seg(x: float, y: float, s: Dictionary, tri: bool, alpha := 1.0, ang :=
 	text(x, y + 4, seg_letter(s), 11, Color(0.07, 0.07, 0.07, alpha), true)
 	if s.hp < s.max:
 		hp_bar(x, y - 19, 22, s.hp / s.max)
+
+## Куда бить открытого босса: ширина между пунктирами равна ядру.
+func aim_marks(e: Dictionary) -> void:
+	draw_circle(Vector2(e.x, e.y - 6), 14, Color(0.93, 0.38, 0.62, 0.6 + 0.4 * sin(now * 1000 / 80.0)))
+	# метка точного удара: ширина равна ядру
+	var pt := now * 1000 / 150.0
+	var col := Color(0.65, 0.93, 0.57, 0.65 + 0.35 * sin(pt))
+	for sx in [-Data.BOSS_CORE, Data.BOSS_CORE]:
+		draw_dashed_line(Vector2(e.x + sx, e.y + 6), Vector2(e.x + sx, e.y + 100), col, 3, 6)
+	draw_arc(Vector2(e.x, e.y + 80), 14 + 3 * sin(pt), 0, TAU, 24, col, 3)
+	text(e.x, e.y + 122, "бей снизу ↑", 14, Color.WHITE, false)
 
 func hp_bar(x: float, y: float, wd: float, k: float) -> void:
 	draw_rect(Rect2(x - wd / 2, y, wd, 4), Color(0, 0, 0, 0.67))
@@ -1841,6 +2017,7 @@ func begin(first_shard := "") -> void:
 	run_layers = Data.SHAFT_LAYERS if shaft != "" else Data.RUN_LAYERS
 	shards = [first_shard] if first_shard != "" else []
 	shard_due = false
+	heart_used = false
 	paused = false
 	route = "ore"
 	run_tokens = 0
@@ -1867,19 +2044,22 @@ func open_molt() -> void:
 	running = false
 	var keys: Array = own_mods()
 	keys.shuffle()
-	var opts := keys.slice(0, mini(3, keys.size()))
+	var opts := keys.slice(0, mini(4 if has_shard("choice") else 3, keys.size()))
+	hidden_mod = opts[3] if opts.size() > 3 else ""
 	if tutor.molt:
 		opts = ["gen", "rocket", "armor"]  # на первой линьке связка с пушками видна сразу
 	worm.hp = minf(worm.max, worm.hp + 30)
 	for s in worm.segs:
 		s.hp = s.max
+		if s.t == "saver":
+			s.save = mini(4, s.save + 1)
 	worm.heat = 0.0
 	worm.oh = false
 	welds_left = Data.WELDS_PER_MOLT
 	var next_boss := layer + 1 >= run_layers
 	var rs: Array = []
 	if next_boss:
-		rs = [["boss", "К боссу", "Финал забега. Когда бур застрянет, бей в открытое днище снизу."]]
+		rs = [["boss", "К боссу", "Финал забега: Насос. Перегрызи три трубы под землёй, потом бей в днище снизу." if pump_boss() else "Финал забега. Когда бур застрянет, бей в открытое днище снизу."]]
 	else:
 		var rk: Array = Data.ROUTES.keys()
 		rk.shuffle()
@@ -1947,8 +2127,9 @@ func run_result(win: bool) -> Dictionary:
 		if done[k] > int(best.get(k, 0)):
 			best[k] = done[k]
 			fresh.append(k)
-	if win and (not best.has("boss") or boss_time < best.boss):
-		best["boss"] = snappedf(boss_time, 0.1)
+	var key := "pump" if pump_boss() else "boss"
+	if win and (not best.has(key) or boss_time < best[key]):
+		best[key] = snappedf(boss_time, 0.1)
 		fresh.append("boss")
 	meta["best"] = best
 	# журнал забегов: по нему сверяем расчётную длину игры с настоящей
@@ -1977,12 +2158,15 @@ func links_of(segs: Array) -> Array:
 				res.append([pair + "греет вдвое меньше", 2.0])
 			elif s.t == "magnet" and o == "armor":
 				res.append([pair + "чинит её в бою", 2.0])
-			elif (s.t == "armor" or s.t == "living") and o != "armor" and o != "living":
+			elif Data.ARMOR.has(s.t) and not Data.ARMOR.has(o):
 				res.append([pair + "−%d%% урона соседу" % roundi(30 * s.pw), 1.0])
-			elif s.t == "shield":
+			elif s.t == "saver":
+				res.append([pair + "крепнет с каждой линькой", 1.5])
+			elif s.t == "shield" or s.t == "mirror":
 				res.append([pair + "закрыт куполом", 1.0])
 		# тройка считается один раз, по её первому сегменту
-		if tri[i] and (i == 0 or segs[i - 1].t != s.t):
+		var first: bool = not range(maxi(0, i - 2), i).any(func(k): return segs[k].t == s.t and tri[k])
+		if tri[i] and first:
 			var what := "звено из трёх без особого бонуса"
 			if Data.WEAP.has(s.t):
 				what = Data.TRIPLE.weapon

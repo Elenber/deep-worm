@@ -528,7 +528,7 @@ func show_bossbar(on: bool) -> void:
 
 func update_boss(frac: float, hint: String) -> void:
 	boss_fill.size.x = 520 * frac
-	boss_lbl.text = "БУР-КОМБАЙН " + hint
+	boss_lbl.text = game.boss_name().to_upper() + " " + hint
 
 func update_hud(w: Dictionary, tri: Array) -> void:
 	bar_hp.size.x = 100 * maxf(0, w.hp / w.max)
@@ -619,20 +619,21 @@ const ADVICE := {
 	"огонь врагов": "Пули не достают под землёй: ударил — сразу ныряй, а всплывай уже под следующей целью.",
 	"взрыв": "Мины и артиллерия бьют по месту, где ты был. После «засёк!» смени направление.",
 	"бур": "Не стой под комбайном, пока он бурит. Жди сбоку и бей, когда он застрянет.",
-	"броня": "О борт комбайна голова бьётся сама. Заходи только снизу, в открытое днище.",
+	"насос": "Перед выбросом трубы краснеют. Перегрызай трубу рывком и сразу уходи в сторону.",
+	"броня": "О борт босса голова бьётся сама. Заходи только снизу, в открытое днище.",
 }
 
 func show_over(win: bool, r: Dictionary) -> void:
 	bossbar.visible = false
 	hide_card()
-	over_title.text = "Победа! Бур-комбайн уничтожен" if win else "Червь уничтожен"
+	over_title.text = "Победа! %s уничтожен" % game.boss_name() if win else "Червь уничтожен"
 	over_title.add_theme_color_override("font_color", ACC if win else RED)
 
 	over_story.text = r.get("story", "")
 	over_story.visible = over_story.text != ""
 	clear(over_track)
 	for i in range(1, game.run_layers + 1):
-		var name := "Комбайн" if i == game.run_layers else "Слой %d" % i
+		var name: String = ("Насос" if game.pump_boss() else "Комбайн") if i == game.run_layers else "Слой %d" % i
 		var done: bool = win or i < game.layer
 		var here: bool = not win and i == game.layer
 		var state := "пройден" if done else ("ты здесь" if here else "впереди")
@@ -646,9 +647,9 @@ func show_over(win: bool, r: Dictionary) -> void:
 	over_tiles.add_child(tile("Проглочено", str(game.stats.eaten), INK, record(r, "eaten")))
 	over_tiles.add_child(tile("Время", "%d:%02d" % [mins, int(r.time) % 60], INK, "голова «%s»" % Data.HEADS[game.head_kind].n))
 	if win:
-		over_tiles.add_child(tile("Бой с комбайном", "%.1f с" % game.boss_time, INK, "точных ударов %d из %d" % [game.boss_hits, game.boss_strikes] if not r.new.has("boss") else "новый рекорд"))
+		over_tiles.add_child(tile("Бой с боссом", "%.1f с" % game.boss_time, INK, "точных ударов %d из %d" % [game.boss_hits, game.boss_strikes] if not (r.new.has("boss") or r.new.has("pump")) else "новый рекорд"))
 	else:
-		over_tiles.add_child(tile("Добил", {"огонь врагов": "Огонь врагов", "взрыв": "Взрыв", "бур": "Бур комбайна", "броня": "Борт комбайна"}.get(r.by, "—"), RED))
+		over_tiles.add_child(tile("Добил", {"огонь врагов": "Огонь врагов", "взрыв": "Взрыв", "бур": "Бур комбайна", "броня": "Борт босса", "насос": "Выброс насоса"}.get(r.by, "—"), RED))
 	over_tiles.add_child(tile("Жетоны", "+%d" % game.run_tokens, ACC, "всего %d" % int(game.meta.tokens)))
 
 	over_text.text = "Попробуй пройти другой головой или собрать новую связку." if win else "Совет: " + ADVICE.get(r.by, ADVICE["огонь врагов"])
@@ -784,7 +785,8 @@ func show_molt(opts: Array, routes: Array) -> void:
 	clear(picks_box)
 	for k in opts:
 		var m: Dictionary = Data.MODS[k]
-		var b := pick_button(m.n, m.d, pick_link(k), m.c, false, false, "seg_" + k)
+		var secret: bool = k == game.hidden_mod
+		var b := pick_button("Скрытый модуль", "Узнаешь, что это, когда поставишь.", "", DIM) if secret else pick_button(m.n, m.d, pick_link(k), m.c, false, false, "seg_" + k)
 		b.set_meta("k", k)
 		b.pressed.connect(_on_pick.bind(b))
 		picks_box.add_child(b)
@@ -921,6 +923,9 @@ func pick_link(k: String) -> String:
 
 ## Наведение на место в теле: что появится и что пропадёт.
 func preview(i: int) -> void:
+	if pick_sel != null and pick_sel == game.hidden_mod and not picked:
+		synergy_lbl.text = "Связки откроются, когда модуль встанет на место."
+		return
 	var segs: Array = game.worm.segs
 	var head := ""
 	var after: Array = []
@@ -953,7 +958,7 @@ func hint_slot(b: Button, i: int) -> void:
 	b.mouse_entered.connect(preview.bind(i))
 	b.focus_entered.connect(preview.bind(i))
 	b.mouse_exited.connect(preview_off)
-	if pick_sel == null or picked:
+	if pick_sel == null or picked or pick_sel == game.hidden_mod:
 		return
 	var best := best_gain(pick_sel)
 	if best > 0 and game.links_change(game.body_with(pick_sel, i)).gain >= best:
@@ -1075,7 +1080,7 @@ func _draw_strip() -> void:
 		var pic := Art.tex("seg_" + s.t)
 		if pic == null:
 			seg_strip.draw_circle(c, 15, m.c)
-		if m.has("mix"):
+		if Art.borrowed("seg_" + s.t):
 			seg_strip.draw_arc(c, 16, 0, TAU, 24, m.c, 3)
 		if s.pw > 1.0:
 			seg_strip.draw_arc(c, 15, 0, TAU, 24, Color.WHITE, 2)
