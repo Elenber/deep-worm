@@ -1,5 +1,5 @@
 extends CanvasLayer
-## Полоски вылазки, логово с улучшениями и пауза.
+## Полоски захода, выбор способности, логово и пауза.
 
 const Tune := preload("res://scripts/hungry/tune.gd")
 const Art := preload("res://scripts/art.gd")
@@ -22,7 +22,13 @@ var title: Label
 var result: Label
 var purse: Label
 var how: Label
-var grid: GridContainer
+var den_box: HBoxContainer
+var port: Button
+var choice: Control
+var choice_row: HBoxContainer
+var choice_title: Label
+var reroll: Button
+var choice_t := 0.0
 var go: Button
 var mute: Button
 var pause: Control
@@ -49,7 +55,7 @@ func setup(game) -> void:
 	place(msg, 0.24)
 	run.add_child(msg)
 	tip = text("", 20, INK)
-	place(tip, 0.84)
+	place(tip, 0.82)
 	run.add_child(tip)
 
 	den = full(ColorRect.new())
@@ -58,34 +64,55 @@ func setup(game) -> void:
 	var mid: Control = full(CenterContainer.new())
 	den.add_child(mid)
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 12)
+	col.add_theme_constant_override("separation", 6)
 	mid.add_child(col)
-	title = text("Прожорливый", 44, INK)
+	title = text("Прожорливый", 36, INK)
 	col.add_child(title)
 	result = text("", 18, DIM)
 	col.add_child(result)
-	how = text("Веди червя мышью: под землёй он плывёт, из-под земли вылетает.\nЛевая кнопка или Shift — разгон. В полёте это рывок к курсору; наелся — рывок вернулся.\nСъедобно всё. Чем больше съел, тем крупнее вырос. Попадания отнимают время.", 19, INK)
+	how = text("Веди червя мышью: под землёй он плывёт, из-под земли вылетает.\nЛевая кнопка или Shift — разгон. В полёте это рывок к курсору; наелся — рывок вернулся.\nСъедобно всё: еда лечит, растит и даёт уровни. Но чем больше съел, тем злее город.", 19, INK)
 	col.add_child(how)
-	grid = GridContainer.new()
-	grid.columns = 5
-	grid.add_theme_constant_override("h_separation", 12)
-	grid.add_theme_constant_override("v_separation", 12)
-	col.add_child(grid)
-	for k in Tune.UPS:
-		grid.add_child(card(k))
-	purse = text("", 24, ACC)
+	purse = text("", 20, ACC)
 	col.add_child(purse)
+	den_box = HBoxContainer.new()
+	den_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	den_box.add_theme_constant_override("separation", 10)
+	col.add_child(den_box)
+	for k in Tune.DEN:
+		den_box.add_child(card(k))
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 12)
 	col.add_child(row)
 	go = button("На охоту", 26, true)
-	go.custom_minimum_size = Vector2(300, 58)
+	go.custom_minimum_size = Vector2(300, 60)
 	go.pressed.connect(func(): g.begin())
 	row.add_child(go)
+	port = button("Сразу в порт", 17)
+	port.pressed.connect(func(): g.begin(1))
+	row.add_child(port)
 	mute = button("", 16)
 	mute.pressed.connect(flip_mute)
 	row.add_child(mute)
+
+	choice = full(ColorRect.new())
+	choice.color = Color(0.08, 0.085, 0.17, 0.7)
+	root.add_child(choice)
+	var cm: Control = full(CenterContainer.new())
+	choice.add_child(cm)
+	var cc := VBoxContainer.new()
+	cc.add_theme_constant_override("separation", 18)
+	cm.add_child(cc)
+	choice_title = text("", 34, ACC)
+	cc.add_child(choice_title)
+	choice_row = HBoxContainer.new()
+	choice_row.add_theme_constant_override("separation", 18)
+	cc.add_child(choice_row)
+	reroll = button("", 16)
+	reroll.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	reroll.pressed.connect(func(): if choice_t <= 0: g.swap())
+	cc.add_child(reroll)
+	choice.visible = false
 
 	pause = full(ColorRect.new())
 	pause.color = Color(0.08, 0.085, 0.17, 0.75)
@@ -102,7 +129,7 @@ func setup(game) -> void:
 		g.paused = false
 		show_pause(false))
 	pc.add_child(on)
-	var end := button("Закончить вылазку", 18)
+	var end := button("Закончить заход", 18)
 	end.pressed.connect(func():
 		show_pause(false)
 		g.paused = false
@@ -160,46 +187,85 @@ func paint(b: Button, main: bool) -> void:
 		b.add_theme_color_override(k, BG if main else INK)
 	b.add_theme_color_override("font_disabled_color", DIM.darkened(0.25))
 
-## Карточка улучшения — одна большая кнопка.
+## Мелочь логова: маленькая кнопка с ценой.
 func card(k: String) -> Button:
-	var u: Dictionary = Tune.UPS[k]
-	var b := button("", 16)
-	b.custom_minimum_size = Vector2(228, 190)
+	var u: Dictionary = Tune.DEN[k]
+	var b := button("", 14)
+	b.custom_minimum_size = Vector2(176, 128)
 	b.pressed.connect(func():
 		if g.buy(k):
 			refresh())
+	var v := column(b)
+	v.add_child(picture(u.art, 34))
+	v.add_child(text(u.n, 15, INK))
+	v.add_child(plain(u.d, 13))
+	var foot := text("", 14, ACC)
+	v.add_child(foot)
+	cards[k] = {"b": b, "foot": foot}
+	return b
+
+func column(b: Button) -> VBoxContainer:
 	var v := VBoxContainer.new()
 	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 10)
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_theme_constant_override("separation", 4)
 	b.add_child(v)
+	return v
+
+func picture(art: String, h: float) -> TextureRect:
 	var pic := TextureRect.new()
-	pic.texture = Art.tex(u.art)
+	pic.texture = Art.tex(art)
 	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	pic.custom_minimum_size = Vector2(0, 54)
+	pic.custom_minimum_size = Vector2(0, h)
 	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	v.add_child(pic)
-	v.add_child(text(u.n, 18, INK))
-	var d := text(u.d, 14, DIM)
+	return pic
+
+func plain(t: String, sz: int) -> Label:
+	var d := text(t, sz, DIM)
 	d.remove_theme_font_override("font")
 	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	d.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	v.add_child(d)
-	var foot := text("", 16, ACC)
-	v.add_child(foot)
-	cards[k] = {"b": b, "foot": foot}
-	return b
+	return d
+
+## Новый уровень: три карточки, клавиши 1–3. Полсекунды не нажимаются, чтобы рывок не выбрал за игрока.
+func show_choice() -> void:
+	choice.visible = g.choosing
+	for c in choice_row.get_children():
+		choice_row.remove_child(c)
+		c.queue_free()
+	if not g.choosing:
+		return
+	choice_t = 0.45
+	choice_title.text = "Уровень %d" % (g.level - g.picks + 1)
+	for i in g.offer.size():
+		var k: String = g.offer[i]
+		var u: Dictionary = Tune.UPS[k]
+		var b := button("", 16)
+		b.custom_minimum_size = Vector2(290, 270)
+		b.focus_mode = Control.FOCUS_NONE
+		if u.has("new"):
+			b.add_theme_stylebox_override("normal", style(Color("#2d3258"), Color("#ffd58a")))
+		b.pressed.connect(func(): if choice_t <= 0: g.take(i))
+		var v := column(b)
+		v.add_child(picture(u.art, 84))
+		v.add_child(text(u.n, 24, INK))
+		v.add_child(plain(u.d, 18))
+		var lvl: int = g.up(k)
+		v.add_child(text("новая способность" if u.has("new") else "●".repeat(lvl) + "○".repeat(u.max - lvl), 16, Color("#ffd58a") if u.has("new") else ACC))
+		v.add_child(text(str(i + 1), 15, DIM))
+		choice_row.add_child(b)
+	reroll.visible = g.swaps > 0
+	reroll.text = "Другие три (R): осталось %d" % g.swaps
 
 func refresh() -> void:
 	for k in cards:
-		var lvl: int = g.up(k)
-		var mx: int = Tune.UPS[k].max
-		var done := lvl >= mx
+		var lvl: int = g.den(k)
+		var mx: int = Tune.DEN[k].max
 		var ok: bool = g.can_buy(k)
 		cards[k].b.disabled = not ok
-		cards[k].foot.text = "●".repeat(lvl) + "○".repeat(mx - lvl) + ("   готово" if done else "   %d" % g.price(k))
-		cards[k].foot.add_theme_color_override("font_color", ACC if ok or done else DIM)
+		cards[k].foot.text = "●".repeat(lvl) + "○".repeat(mx - lvl) + ("" if lvl >= mx else "  %d" % g.price(k))
+		cards[k].foot.add_theme_color_override("font_color", ACC if ok or lvl >= mx else DIM)
 	purse.text = "Корм: %d" % int(g.save.food)
 	mute.text = "Звук: нет" if int(g.save.mute) else "Звук: есть"
 
@@ -211,28 +277,27 @@ func flip_mute() -> void:
 
 func show_den() -> void:
 	run.visible = false
+	choice.visible = false
 	den.visible = true
 	pause.visible = false
 	var fresh := int(g.save.runs) == 0
 	how.visible = fresh
-	grid.visible = not fresh
+	den_box.visible = not fresh
 	purse.visible = not fresh
 	result.visible = not fresh
+	port.visible = g.port_open()
 	title.text = "Прожорливый"
 	go.text = "На охоту"
 	if not fresh:
-		result.text = "Лучшая вылазка: %d%% города" % roundi(float(g.save.best) * 100)
+		result.text = "Окраина: %d%%   ·   Песчаный порт: %d%%" % [roundi(g.best(0) * 100), roundi(g.best(1) * 100)]
 		if g.clock > 0:
-			title.text = "Город съеден!" if g.won_now else "Наелся: %d%% города" % floori(g.city.share() * 100)
-			var bits: Array = ["корм +%d" % roundi(g.food), "размер: %s" % Tune.NAMES[g.stage]]
-			if g.best_combo >= 5:
-				bits.append("лучший полёт ×%d" % g.best_combo)
-			if g.events.done > 0:
-				bits.append("событий собрано %d" % g.events.done)
-			if g.hits > 0:
-				bits.append("попаданий %d" % g.hits)
-			bits.append("новый рекорд!" if g.new_best else "рекорд %d%%" % roundi(float(g.save.best) * 100))
-			result.text = "   ·   ".join(bits)
+			title.text = "Оба города съедены!" if g.won_now else ("Тебя добили %s" % g.hurt_by if g.hurt_by != "" and g.hp <= 0 else "Заход окончен")
+			var bits: Array = ["%s: съедено %d%%" % [g.map.n, floori(g.city.share() * 100)], "время %d:%02d" % [int(g.clock) / 60, int(g.clock) % 60], "уровень %d" % g.level, Tune.NAMES[g.stage]]
+			if g.killed > 0:
+				bits.append("съедено охотников: %d" % g.killed)
+			if g.new_best:
+				bits.append("рекорд!")
+			result.text = "   ·   ".join(bits) + "\nкорм +%d" % roundi(g.food * Tune.PAY)
 			go.text = "Ещё раз"
 	refresh()
 
@@ -246,8 +311,9 @@ func show_run() -> void:
 func show_pause(on: bool) -> void:
 	pause.visible = on
 
-func flash(t: String) -> void:
+func flash(t: String, col := ACC) -> void:
 	msg.text = t
+	msg.add_theme_color_override("font_color", col)
 	msg_t = 1.8
 
 func pulse() -> void:
@@ -256,6 +322,7 @@ func pulse() -> void:
 func tick(dt: float) -> void:
 	red = move_toward(red, 0.0, dt * 2.5)
 	msg_t -= dt
+	choice_t -= dt
 	msg.modulate.a = clampf(msg_t * 2, 0, 1)
 	if not run.visible:
 		return
@@ -265,6 +332,8 @@ func tick(dt: float) -> void:
 			tip.text = "Разгонись под землёй и вылети под домом: держи левую кнопку мыши"
 		elif g.clock < 16:
 			tip.text = "В воздухе жми ещё раз: рывок к курсору. Наелся — рывок вернулся"
+	elif g.map.sand and g.best(1) < 0.3 and g.town_time < 14:
+		tip.text = "Песок не держит дома: пройди под ними и возвращайся, этажи сползут в нору"
 	bar.queue_redraw()
 
 ## Сверху одна полоска времени, под ней рост; по бокам город и корм.
@@ -272,32 +341,31 @@ func draw_bar() -> void:
 	var W: float = bar.size.x
 	var wd := minf(560, W * 0.45)
 	var x := (W - wd) / 2
-	var k: float = clampf(g.left / g.span, 0, 1)
-	var low: bool = g.left < 15
+	var k: float = clampf(g.hp / g.hp_max(), 0, 1)
+	var low := k < 0.3
 	var col := RED if low and int(g.now * 5) % 2 == 0 else ACC
 	bar.draw_rect(Rect2(x - 4, 14, wd + 8, 30), BG)
 	bar.draw_rect(Rect2(x, 18, wd, 22), EDGE)
 	bar.draw_rect(Rect2(x, 18, wd * k, 22), col.lerp(RED, red))
-	put("%d" % ceili(g.left), x, 36, wd, 20, INK)
-	# до следующего размера
-	var s: float = g.size()
+	put("%d / %d" % [ceili(maxf(0, g.hp)), roundi(g.hp_max())], x, 36, wd, 18, INK)
+	if low:
+		edges(0.3 + 0.1 * sin(g.now * 6))
+	# опыт до следующего уровня
 	var n: int = g.stage
-	var grow := 1.0
-	if n + 1 < Tune.STAGES.size():
-		grow = clampf((s - Tune.STAGES[n]) / (Tune.STAGES[n + 1] - Tune.STAGES[n]), 0, 1)
-	bar.draw_rect(Rect2(x - 4, 48, wd + 8, 12), BG)
-	bar.draw_rect(Rect2(x, 51, wd * grow, 6), Color("#ffd58a"))
-	put(Tune.NAMES[n], x, 80, wd, 17, INK)
+	bar.draw_rect(Rect2(x - 4, 48, wd + 8, 14), BG)
+	bar.draw_rect(Rect2(x, 51, wd * clampf(g.xp / g.need(), 0, 1), 8), Color("#ffd58a"))
+	put("Уровень %d · %s" % [g.level, Tune.NAMES[n]], x, 82, wd, 17, INK)
 	var ev: String = g.events.label()
 	if ev != "":
 		put(ev, x, 106, wd, 18, Color("#ffd58a"))
-	if g.events.siren > 0:
-		edges(0.24 + 0.1 * sin(g.now * 6))
 	var at = g.events.mark()
 	if at != null:
 		arrow(at)
-	put("Город: %d%%" % floori(g.city.share() * 100), 24, 40, 260, 24, INK, HORIZONTAL_ALIGNMENT_LEFT)
-	put("Корм: %d" % roundi(g.food), W - 284, 40, 260, 24, ACC, HORIZONTAL_ALIGNMENT_RIGHT)
+	draw_map(W)
+	put("%s: %d%%" % [g.map.n, floori(g.city.share() * 100)], 24, 38, 330, 22, INK, HORIZONTAL_ALIGNMENT_LEFT)
+	draw_anger()
+	draw_perks()
+	put("%d:%02d" % [int(g.clock) / 60, int(g.clock) % 60], W - 284, 40, 260, 24, ACC, HORIZONTAL_ALIGNMENT_RIGHT)
 	if g.combo >= 5:
 		put("×%d" % g.combo, W - 284, 72, 260, 26, Color("#ffd58a"), HORIZONTAL_ALIGNMENT_RIGHT)
 
@@ -320,6 +388,54 @@ func arrow(at: Vector2) -> void:
 	tip.x += dir * 5 * sin(g.now * 9)
 	for s in [18.0, 13.0]:
 		bar.draw_colored_polygon(PackedVector2Array([tip + Vector2(dir * s, 0), tip + Vector2(-dir * s * 0.7, -s), tip + Vector2(-dir * s * 0.7, s)]), BG if s > 14 else Color("#ffd58a"))
+
+## Злость города: пять огней, дальше число.
+func draw_anger() -> void:
+	var a: float = g.wrath.anger
+	for i in 5:
+		var c := Vector2(34 + i * 26, 60)
+		bar.draw_circle(c, 11, BG)
+		bar.draw_circle(c, 8.5, EDGE)
+		var k := clampf(a - i, 0, 1)
+		if k > 0:
+			var hot := RED.lerp(Color("#ffb347"), 0.35 + 0.35 * sin(g.now * 7 + i)) if a >= 5 else RED
+			bar.draw_circle(c, 8.5 * k, hot)
+	put("злость" if a < 5 else "злость ×%d" % int(a), 168, 66, 160, 15, RED if a >= 1 else DIM, HORIZONTAL_ALIGNMENT_LEFT)
+
+## Взятые способности столбцами слева.
+func draw_perks() -> void:
+	var i := 0
+	for k in g.perks:
+		var t := Art.tex(Tune.UPS[k].art)
+		var at := Vector2(22 + (i / 9) * 46, 86 + (i % 9) * 34)
+		var sz := Vector2(38, 28)
+		bar.draw_rect(Rect2(at, sz), Color(BG, 0.7))
+		if t:
+			var h: float = minf(24.0, 32.0 * t.get_height() / t.get_width())
+			var w: float = h * t.get_width() / t.get_height()
+			bar.draw_texture_rect(t, Rect2(at + (sz - Vector2(w, h)) / 2, Vector2(w, h)), false)
+		if g.up(k) > 1:
+			put(str(g.up(k)), at.x, at.y + 28, sz.x, 12, ACC, HORIZONTAL_ALIGNMENT_RIGHT)
+		i += 1
+
+## Карта города одной полоской: что осталось, где червь, где событие.
+func draw_map(W: float) -> void:
+	var wd := minf(620, W * 0.5)
+	var x := (W - wd) / 2
+	var y: float = bar.size.y - 16
+	var k: float = wd / g.WW
+	bar.draw_rect(Rect2(x - 6, y - 32, wd + 12, 40), Color(BG, 0.75))
+	for c in g.city.cols:
+		if not c.list.is_empty():
+			var h: float = c.list.size() * 1.6
+			bar.draw_rect(Rect2(x + c.x * k - 1.3, y - h, 2.6, h), DIM)
+	bar.draw_line(Vector2(x, y + 1), Vector2(x + wd, y + 1), EDGE, 2)
+	for c in g.events.cars:
+		bar.draw_rect(Rect2(x + clampf(c.p.x, 0, g.WW) * k - 2, y - 5, 4, 5), Color("#ffd58a"))
+	for h in g.wrath.hunters:
+		bar.draw_circle(Vector2(x + h.p.x * k, y), 4, RED)
+	bar.draw_circle(Vector2(x + g.pos.x * k, y), 6, BG)
+	bar.draw_circle(Vector2(x + g.pos.x * k, y), 4.5, ACC)
 
 func put(t: String, x: float, y: float, wd: float, sz: int, col: Color, al := HORIZONTAL_ALIGNMENT_CENTER) -> void:
 	bar.draw_string_outline(font, Vector2(x, y), t, al, wd, sz, 7, BG)

@@ -1,9 +1,12 @@
 extends SceneTree
-## Бот «Прожорливого»: играет вылазки подряд и покупает улучшения, пока не съест город.
-## godot --headless --path . -s tests/hungry_bot.gd -- <сколько вылазок>
+## Бот «Прожорливого»: играет заходы целиком, способности берёт наугад, в логове тратит всё.
+## Печатает строку на каждую минуту и итог захода.
+## godot --headless --path . -s tests/hungry_bot.gd -- <сколько заходов> [1 — начинать с порта]
 
 const Tune := preload("res://scripts/hungry/tune.gd")
 var game
+var side := 1.0
+var jump := 0
 
 func _initialize() -> void:
 	game = (load("res://scenes/hungry.tscn") as PackedScene).instantiate()
@@ -15,35 +18,46 @@ func run() -> void:
 	await process_frame
 	game.set_process(false)
 	var args := OS.get_cmdline_user_args()
-	game.save = {"food": 0, "ups": {}, "runs": 0, "best": 0.0, "won": 0, "mute": 1}
+	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "mute": 1}
 	game.apply_mute()
-	for n in int(args[0]) if args.size() > 0 else 12:
+	var from := 1 if args.size() > 1 and args[1] == "1" else 0
+	for n in int(args[0]) if args.size() > 0 else 1:
 		var t0 := Time.get_ticks_msec()
 		var worst := 0
 		game.aim_override = Vector2.ZERO
-		game.begin()
+		game.begin(from)
 		var goal = null
 		var steps := 0
-		while game.running and steps < 60 * 200:
+		var low := 1.0
+		while game.running and steps < 3600 * 40:
 			steps += 1
+			while game.picks > 0 and game.running:
+				game.ask()
+				if game.choosing:
+					game.take(randi() % game.offer.size())
 			if steps % 12 == 1:
 				goal = pick()
 			think(goal, steps)
 			var a := Time.get_ticks_usec()
 			game.step(1.0 / 60.0)
 			worst = maxi(worst, Time.get_ticks_usec() - a)
-		var spent := []
-		while true:
-			var can: Array = Tune.UPS.keys().filter(func(k): return game.can_buy(k))
-			if can.is_empty():
-				break
-			can.sort_custom(func(x, y): return game.price(x) < game.price(y))
-			game.buy(can[0])
-			spent.append(can[0])
-		print("вылазка %d: %d с, город %d%%, корм %d, %s, событий %d, попаданий %d, полёт %d, шаг ср %.1f макс %.1f мс, куплено %s" % [n + 1, game.clock, game.city.share() * 100, game.food, Tune.NAMES[game.stage], game.events.done, game.hits, game.best_combo, float(Time.get_ticks_msec() - t0) / steps, worst / 1000.0, spent])
-		if game.won_now:
-			break
+			low = minf(low, game.hp / game.hp_max())
+			if steps % 3600 == 0:
+				print("  мин %d: %s %d%%, ур %d, %s, злость %.1f, здоровье %d/%d (мин %d%%), людей %d, охотников %d" % [steps / 3600, game.map.n.left(4), game.city.share() * 100, game.level, Tune.NAMES[game.stage], game.wrath.anger, game.hp, game.hp_max(), low * 100, game.foes.size(), game.wrath.hunters.size()])
+				low = 1.0
+		print("ЗАХОД %d: %d:%02d, %s %d%%, %s, ур %d, корм %d, событий %d, попаданий %d, охотников съедено %d, добили %s, шаг ср %.2f макс %.1f мс, куплено %s" % [n + 1, int(game.clock) / 60, int(game.clock) % 60, game.map.n, game.city.share() * 100, "ПОБЕДА" if game.won_now else "смерть", game.level, game.food, game.events.done, game.hits, game.killed, game.hurt_by, float(Time.get_ticks_msec() - t0) / steps, worst / 1000.0, shop()])
 	quit()
+
+func shop() -> Array:
+	var spent := []
+	while true:
+		var can: Array = Tune.DEN.keys().filter(func(k): return game.can_buy(k))
+		if can.is_empty():
+			return spent
+		can.sort_custom(func(x, y): return game.price(x) < game.price(y))
+		game.buy(can[0])
+		spent.append(can[0])
+	return spent
 
 ## Ближайший дом, до которого стоит ползти: чем больше корма, тем лучше.
 func pick():
@@ -69,16 +83,32 @@ func think(c, n: int) -> void:
 		return
 	var p: Vector2 = game.pos
 	var line: float = game.line_at(c.x)
+	# мало здоровья — отсиживается внизу и ест руду, как сделал бы человек
+	if game.hp < game.hp_max() * 0.35 and n % 900 < 420 and not game.air:
+		game.aim_override = Vector2(p.x + (400 if n % 1800 < 900 else -400), line + 420 + 120 * sin(n * 0.03))
+		game.boost_override = false
+		return
+	if game.map.sand and c.has("ground"):
+		# порт: ходим челноком под домом
+		if n % 90 == 0 or absf(p.x - c.x) > 200 * game.size():
+			side = signf(c.x - p.x) if absf(p.x - c.x) > 200 * game.size() else -side
+		game.aim_override = Vector2(p.x + side * 300, line + (34 if n % 400 < 260 else 60) * game.size())
+		if game.air:
+			game.aim_override = p + Vector2(side * 60, 300)
+		game.boost_override = false
+		return
 	if game.air:
 		var b: Dictionary = c.list[c.list.size() / 2] if not c.list.is_empty() else {"y": line}
 		game.aim_override = Vector2(c.x, b.y - 12)
 		# человек жмёт рывок не каждый кадр
 		game.boost_override = n % 24 < 3
-	elif absf(c.x - p.x) > 70 * game.size() or p.y < line + 110 * game.size():
-		game.aim_override = Vector2(c.x, line + 190 * game.size())
-		game.boost_override = false
-		if absf(c.x - p.x) < 60 and p.y > line + 90 * game.size():
-			game.aim_override = Vector2(c.x, line - 300)
-	else:
-		game.aim_override = Vector2(c.x, line - 300)
+	elif jump > 0:
+		# разгон начат — не передумываем, пока не вылетим
+		jump -= 1
+		game.aim_override = Vector2(c.x, line - 400)
 		game.boost_override = true
+	else:
+		game.aim_override = Vector2(c.x, line + 200 * game.size())
+		game.boost_override = absf(c.x - p.x) > 900
+		if absf(c.x - p.x) < 80 * game.size() and p.y > line + 110 * game.size():
+			jump = 70

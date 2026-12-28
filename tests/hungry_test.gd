@@ -1,5 +1,5 @@
 extends SceneTree
-## Проверка «Прожорливого»: рост, рывок, город, магазин, сохранение, экраны.
+## Проверка «Прожорливого»: рост, рывок, город, уровни, злость, охотники, логово, сохранение, экраны.
 ## godot --headless --path . -s tests/hungry_test.gd
 
 const Tune := preload("res://scripts/hungry/tune.gd")
@@ -16,12 +16,12 @@ func _initialize() -> void:
 	root.add_child(game)
 	run()
 
-func fresh() -> void:
-	game.begin()
+func fresh(from := 0) -> void:
+	game.begin(from)
 	game.foes = []
 	game.folk = []
-	game.spawn_cd = 999.0
-	game.events.plan = []
+	game.wrath.wave_cd = 9999.0
+	game.events.next_t = 9999.0
 
 func steps(n: int) -> void:
 	for i in n:
@@ -32,14 +32,14 @@ func run() -> void:
 	await process_frame
 	await process_frame
 	game.set_process(false)
-	game.save = {"food": 0, "ups": {}, "runs": 0, "best": 0.0, "won": 0, "mute": 1}
+	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "mute": 1}
 	game.apply_mute()
 	game.hud.show_den()
-	check(game.hud.how.visible and not game.hud.grid.visible, "новичок видит правила, а не магазин")
+	check(game.hud.how.visible and not game.hud.den_box.visible, "новичок видит правила, а не магазин")
 	game.aim_override = Vector2(3000, 900)
 	game.boost_override = false
 	fresh()
-	check(game.running and game.hud.run.visible and not game.hud.den.visible, "вылазка началась")
+	check(game.running and game.hud.run.visible and not game.hud.den.visible, "заход начался")
 
 	# разгон под землёй не ограничен
 	game.boost_override = true
@@ -83,26 +83,29 @@ func run() -> void:
 	game.mass = 0.0; game.stage = 0
 	var s0: float = game.size()
 	var z0: float = game.zoom_want()
-	game.gain(3000)
-	check(game.stage == 2 and game.size() > s0 * 2 and game.zoom_want() < z0 * 0.6, "три размера, камера отъезжает")
+	game.gain(20000)
+	check(game.stage == 3 and game.size() > s0 * 2.5 and game.zoom_want() < z0 * 0.5, "четыре размера, камера отъезжает")
 
-	# попадание отнимает время, но не чаще паузы
-	game.slow = 0.0; game.safe = 0.0
-	var t: float = game.left
-	game.wound(1.0, game.pos); game.wound(1.0, game.pos)
-	check(absf(t - game.left - 1.0) < 0.01, "попадание отняло секунду один раз")
+	# попадание отнимает здоровье, но не чаще паузы
+	fresh()
+	game.safe = 0.0
+	var t: float = game.hp
+	game.wound(10.0, game.pos); game.wound(10.0, game.pos)
+	check(absf(t - game.hp - 10.0) < 0.01, "попадание отняло здоровье один раз")
+	t = game.hp
+	game.gain(20.0)
+	check(game.hp > t, "еда лечит")
 
 	# события
 	fresh()
 	check(Tune.MEALS[0] < Tune.MEALS[2], "крупному червю рывок возвращается реже")
-	game.left = 40.0
 	game.events.start("train")
 	check(game.events.cars.size() == 7 and game.events.mark() != null, "поезд выехал")
 	game.events.eat(game.events.cars[0])
 	check(game.events.cars[0].v == 0.0, "без паровоза поезд стоит")
-	t = game.left
+	game.hp = 40.0
 	while not game.events.cars.is_empty(): game.events.eat(game.events.cars[0])
-	check(game.events.done == 1 and absf(game.left - t - 8.0) < 0.01, "целый поезд дал время")
+	check(game.events.done == 1 and game.hp >= 60.0, "целый поезд вылечил")
 	game.events.start("convoy")
 	var x: float = game.city.cols[10].x
 	var before: float = game.city.gone
@@ -111,35 +114,155 @@ func run() -> void:
 	check(game.city.gone > before, "цистерна рушит дома рядом")
 	for i in 60 * 40: game.events.step(1.0 / 60.0)
 	check(game.events.cars.is_empty() and game.events.cur.is_empty(), "колонна уехала, событие закрылось")
-	game.foes = []
-	game.events.start("siren")
-	check(game.foes.size() >= 5 and game.events.siren > 0, "сирена зовёт армию")
-	t = game.left
-	game.hurt(game.foes[0], 999.0)
-	check(absf(game.left - t - Tune.SIREN_TIME) < 0.01, "под сирену машина даёт время")
-	game.left = 9999.0; game.add_time(5)
-	check(game.left <= game.span, "время не растёт выше полной полоски")
 
-	# конец по времени и магазин
-	game.left = 0.01; steps(2)
-	check(not game.running and game.hud.den.visible and game.hud.grid.visible, "время вышло — логово с улучшениями")
-	check(int(game.save.food) > 0, "корм сохранён")
-	game.save.food = Tune.cost("maw", 0)
-	check(game.buy("maw") and game.up("maw") == 1 and int(game.save.food) == 0, "улучшение куплено")
-	check(not game.buy("maw"), "без корма не продаётся")
-	game.load_save()
-	check(game.up("maw") == 1, "покупка пережила перезагрузку")
-
-	# победа
+	# уровни и выбор
 	fresh()
+	game.gain(Tune.LEVEL)
+	check(game.level == 2 and game.picks == 1, "набрал корма — новый уровень")
+	game.ask()
+	check(game.choosing and game.offer.size() == 3 and game.hud.choice.visible, "предложены три способности")
+	var k0: String = game.offer[0]
+	game.take(0)
+	check(game.up(k0) == 1 and not game.choosing and game.picks == 0, "способность взята")
+	game.perks = {}
+	check(not game.perk_open("gulp") and game.perk_open("maw"), "сильная закрыта, пока не взята предыдущая")
+	game.perks = {"maw": 1}
+	check(game.perk_open("gulp"), "после первой открылась следующая")
+	for k in Tune.UPS: game.perks[k] = Tune.UPS[k].max
+	game.picks = 3
+	game.ask()
+	check(not game.choosing and game.picks == 0, "когда брать нечего, игра не встаёт")
+
+	# злость, орава и охотники
+	fresh()
+	game.wrath.step(0.01)
+	check(game.wrath.anger < 0.1, "вначале город спокоен")
+	game.wrath.base = 1.0
+	game.city.gone = game.city.total * 0.89
+	game.wrath.wave_cd = 9999.0
+	game.wrath.step(0.01)
+	check(game.wrath.anger > 4.0, "разрушения злят город")
+	game.wrath.wave = 1
+	game.wrath.send()
+	check(game.wrath.count("mob") >= 10 and game.wrath.count("tank") > 0 and game.wrath.hunters.size() > 0, "пришли толпа, армия и охотники")
+	game.foes = []
+	var h: Dictionary = game.wrath.hunters[0]
+	game.wrath.hunters = [h]
+	game.pos = Vector2(3000, game.line_at(3000) + 200); game.vel = Vector2.ZERO
+	game.place_body()
+	h.p = game.pos + Vector2(500, 60)
+	t = game.hp
+	for i in 420:
+		game.safe -= 1.0 / 60.0
+		game.clock += 1.0 / 60.0
+		game.wrath.crawl(h, 1.0 / 60.0)
+	check(game.hp < t, "охотник догнал и укусил под землёй")
+	game.clock += 1.0
+	game.strike(h.p, 30.0, 999.0)
+	check(game.wrath.hunters.is_empty() and game.killed == 1, "охотника можно съесть")
+
+	# смерть и логово
+	game.hp = 0.0; steps(1)
+	check(not game.running and game.hud.den.visible and game.hud.den_box.visible, "здоровье вышло — логово")
+	check(int(game.save.food) > 0, "часть корма сохранена")
+	game.save.food = Tune.cost("bite", 0)
+	check(game.buy("bite") and game.den("bite") == 1 and int(game.save.food) == 0, "мелочь куплена")
+	check(not game.buy("bite"), "без корма не продаётся")
+	game.load_save()
+	check(game.den("bite") == 1, "покупка пережила перезагрузку")
+	for k in Tune.DEN: game.save.den[k] = Tune.DEN[k].max
+	var strong: float = game.power()
+	game.save.den = {}
+	check(strong / game.power() < 1.2, "логово даёт только мелкую прибавку")
+
+	# город съеден — следующий в том же заходе
+	fresh()
+	game.perks = {"teeth": 2}
+	game.mass = 1000.0
 	game.city.gone = game.city.total * 0.95
 	steps(1)
-	check(not game.running and game.won_now and int(game.save.won) == 1, "город съеден — победа")
+	check(game.running and game.moving > 0 and int(game.save.wins["0"]) == 1, "город съеден, заход продолжается")
+	steps(200)
+	check(game.running and game.town == 1 and game.map.sand and game.up("teeth") == 2, "переполз в порт со способностями")
+	check(game.port_open(), "порт открыт и из логова")
+	game.city.gone = game.city.total * 0.95
+	steps(1)
+	check(not game.running and game.won_now, "второй город съеден — победа")
+
+	# дерево
+	var seen := {}
+	for row in Tune.TREE:
+		for k in row[1]:
+			seen[k] = true
+	check(seen.size() == Tune.UPS.size() and seen.has_all(Tune.UPS.keys()), "каждая способность стоит в ветках один раз: %d" % seen.size())
+	# песчаный порт: подрытый дом сползает и остаётся в песке, под землёй грызётся легко
+	fresh(1)
+	check(game.picks == Tune.PORT_LEVELS, "сразу в порт — с уровнями на выбор")
+	game.picks = 0
+	check(game.map.sand and game.WW == 7200, "порт выбран, карта вдвое шире")
+	c = game.city.cols[8]
+	var line: float = game.line_at(c.x)
+	for i in 5: game.city.step(1.0 / 60.0)
+	check(absf(c.list[0].y - line) < 6, "нетронутый дом стоит")
+	game.carve(Vector2(c.x, line + 40), 9)
+	for i in 90: game.city.step(1.0 / 60.0)
+	check(c.list[0].y > line + 50, "подрытый дом сполз в нору")
+	var deep: float = c.list[0].y
+	game.clock += 20.0
+	game.heal()
+	game.city.wake(0, 9999)
+	for i in 30: game.city.step(1.0 / 60.0)
+	check(absf(c.list[0].y - deep) < 6, "после затягивания этаж остался в песке")
+	var hp: float = c.list[0].hp
+	game.city.bite(Vector2(c.x, deep - 12), 5.0, 0.1, 1.0, 0.1)
+	check(absf(hp - c.list[0].hp - 0.1 * Tune.SOFT / game.wrath.wall()) < 0.01, "под землёй этаж мягкий")
+	game.events.start("ship")
+	check(game.events.cars.size() == 5, "корабль вышел")
+
+	# все способности и злой город разом, полминуты без сбоев
+	fresh(1)
+	for k in Tune.UPS: game.perks[k] = Tune.UPS[k].max
+	game.hp = game.hp_max()
+	game.shell = true
+	game.safe = 0.0
+	t = game.hp
+	game.wound(10.0, game.pos)
+	check(game.hp == t and not game.shell, "панцирь съел первое попадание")
+	game.safe = 0.0
+	game.wound(10.0, game.pos)
+	check(game.rage > 0, "после попадания червь злится")
+	game.wrath.base = 6.0
+	game.wrath.wave_cd = 0.0
+	game.events.next_t = 0.0
+	for i in 1800:
+		if i % 40 == 0:
+			game.aim_override = Vector2(clampf(game.pos.x + randf_range(-500, 700), 100, 7000), game.line_at(game.pos.x) + randf_range(-400, 260))
+			game.hp = maxf(game.hp, 60.0)
+		game.boost_override = i % 40 < 30
+		steps(1)
+	check(game.clock > 25 or not game.running, "полный набор не ломает заход")
+	game.running = false
+	game.hud.show_den()
+
+	# старое сохранение
+	var f := FileAccess.open(game.SAVE, FileAccess.WRITE)
+	f.store_string('{"best":0.9,"won":1,"food":438,"runs":6,"mute":1,"ups":{"teeth":4}}')
+	f.close()
+	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "mute": 1}
+	game.load_save()
+	check(game.port_open() and absf(game.best(0) - 0.9) < 0.01 and int(game.save.food) == 438 and not game.save.has("ups"), "старое сохранение подхвачено")
 	for size in [Vector2i(960, 540), Vector2i(1024, 768), Vector2i(1920, 1080), Vector2i(2560, 1080)]:
 		root.size = size
 		await process_frame
 		await process_frame
 		var view := Rect2(Vector2.ZERO, root.get_visible_rect().size).grow(1)
-		check(view.encloses(game.hud.go.get_global_rect()) and view.encloses(game.hud.title.get_global_rect()), "логово помещается: %s" % size)
+		check(view.encloses(game.hud.go.get_global_rect()) and view.encloses(game.hud.title.get_global_rect()) and view.encloses(game.hud.den_box.get_global_rect()), "логово помещается: %s" % size)
+		game.begin()
+		game.picks = 1
+		game.ask()
+		await process_frame
+		await process_frame
+		check(view.encloses(game.hud.choice_row.get_global_rect()) and view.encloses(game.hud.reroll.get_global_rect()), "выбор помещается: %s" % size)
+		game.finish()
 	print("Готово, ошибок: %d" % bad)
 	quit(1 if bad else 0)
