@@ -11,6 +11,7 @@ const META_PATH := "user://deepworm-meta.json"
 
 @onready var ui = $UI
 
+const Goals := preload("res://scripts/goals.gd")
 const Wake := preload("res://scripts/wake.gd")
 const Sleeper := preload("res://scripts/sleeper.gd")
 const Pump := preload("res://scripts/pump.gd")
@@ -57,6 +58,8 @@ var run_layers := Data.RUN_LAYERS
 var wake := 0            # ступень Пробуждения в этом забеге
 var pick_wake := -1      # выбранная в меню; -1 — следующая непройденная
 var quake: Dictionary = Wake.fresh()
+var quest := {}          # особая цель слоя, пусто — разрушить базы
+var goal_next := ""       # цель следующего слоя: её видно на линьке
 var tally := {}          # счётчики забега для подвигов
 var run_feats: Array = []
 var shards: Array = []   # осколки этого забега
@@ -239,7 +242,7 @@ func boss_feats(e: Dictionary) -> void:
 		feat("swift")
 
 func layer_feats() -> void:
-	if tally.outs <= 6:
+	if tally.outs <= 6 and quest.is_empty():
 		feat("hidden")
 	if layer >= 2 and not tally.hurt:
 		feat("whole")
@@ -470,6 +473,7 @@ func start_layer() -> void:
 	tally.outs = 0
 	tally.hurt = false
 	quake.row = -1
+	quest = {}
 	if shards.size() >= 3:
 		feat("memory")
 	var w := worm
@@ -492,13 +496,9 @@ func start_layer() -> void:
 				break
 		return x
 	# в обучении врагов по одному приводит сам урок
-	var nb := 0 if tut_l else (0 if boss_l or duo() else 1 + mini(layer, 4))
+	var nb := 0 if tut_l else (0 if boss_l or duo() else layer - 1 if goal_next != "" else 1 + mini(layer, 4))
 	for i in nb:
-		var elite: bool = route == "elite" and i == 0
-		var hp := (140.0 + layer * 40) * (2.0 if elite else 1.0)
-		var e := mk_enemy("base", place.call(), 0, hp, {"cd": 3.0, "spawn": 4.0, "elite": elite, "plate": wake >= 2})
-		carve_base(e)
-		enemies.append(e)
+		add_base(place.call(), route == "elite" and i == 0)
 	if at_bottom():
 		enemies.append(Sleeper.make(self, 1500.0))
 	elif boss_l:
@@ -523,6 +523,8 @@ func start_layer() -> void:
 		for i in layer - 1:
 			var x: float = place.call()
 			enemies.append(mk_enemy("digger", x, surface_at(x) + 400 + randf() * 300, 40.0 + layer * 8, {"a": 0.0}))
+	quest = Goals.make(self, goal_next)
+	goal_next = ""
 	if route == "chest" and not boss_l:
 		var x: float = place.call()
 		var y := surface_at(x) + 300 + randf() * 250
@@ -546,14 +548,23 @@ func start_layer() -> void:
 		ui.flash(Story.DUO, 3.5)
 		radio("boss")
 	else:
-		ui.flash("Слой %d/%d: %s\n%s" % [layer, run_layers, biome.name, Story.LAYER[biome_id()]], 3.5)
+		if not quest.is_empty():
+			ui.flash("Слой %d/%d: %s\n%s" % [layer, run_layers, Data.GOALS[quest.id].n, Story.GOAL[quest.id]], 3.5)
+		else:
+			ui.flash("Слой %d/%d: %s\n%s" % [layer, run_layers, biome.name, Story.LAYER[biome_id()]], 3.5)
 		radio("layer")
 	clear_t = 0.0
 	boss_time = 0.0
 	boss_strikes = 0
 	boss_hits = 0
 	won = false
-	ui.show_bossbar(boss_l or duo())
+	ui.show_bossbar(boss_l or duo() or not quest.is_empty())
+
+func add_base(x: float, elite: bool) -> void:
+	var hp := (140.0 + layer * 40) * (2.0 if elite else 1.0)
+	var e := mk_enemy("base", x, 0, hp, {"cd": 3.0, "spawn": 4.0, "elite": elite, "plate": wake >= 2})
+	carve_base(e)
+	enemies.append(e)
 
 func mk_harvester(x: float, hp: float) -> Dictionary:
 	return mk_enemy("boss", x, surface_at(x), hp, {"dir": -1.0, "st": "move", "t": Data.BOSS_FIRST_MOVE, "cd": 2.0, "spawn": 6.0, "open": false,
@@ -1232,6 +1243,8 @@ func update(dt: float) -> void:
 					dmg_enemy(e, H.ram * dt, "ram")
 					if randf() < 0.3:
 						burst(e.x, e.y - 16, 2, Color("#ed629f"), 160, 0.4)
+			"tank" when e.has("cargo"):
+				Goals.drive(self, e, dt)
 			"tank":
 				var sy := surface_at(e.x)
 				if e.y < sy:
@@ -1285,6 +1298,8 @@ func update(dt: float) -> void:
 				if Vector2(w.x - e.x, w.y - (e.y - 12)).length() < 26:
 					e.hp = 0.0
 					e.eaten = true
+			"digger" when e.has("thief"):
+				Goals.thief(self, e, dt)
 			"digger":
 				var d := Vector2(w.x - e.x, w.y - e.y).length()
 				e.cd -= dt
@@ -1393,6 +1408,9 @@ func update(dt: float) -> void:
 				boss_feats(e)
 		elif e.k != "chest":
 			burst(e.x, e.y, 12, Color("#ffb347"), 200, 0.5)
+			if e.has("cargo"):
+				Goals.stopped(self)
+				w.ore += 4
 		enemies.erase(e)
 	# предупреждения артиллерии
 	for i in range(warns.size() - 1, -1, -1):
@@ -1510,7 +1528,8 @@ func update(dt: float) -> void:
 	tutor.update(dt)
 	if shaft != "":
 		tutor.hint("shaft_" + shaft)
-	var left := enemies.filter(func(e): return e.k == "base" or e.k == "boss").size()
+	Goals.update(self, dt)
+	var left := enemies.filter(func(e): return e.k == "base" or e.k == "boss").size() + Goals.left(quest)
 	ui.set_targets(left)
 	var foe_boss = shown_boss()
 	if foe_boss:
@@ -1542,8 +1561,9 @@ func update(dt: float) -> void:
 			return
 		if clear_t > 0.1 and clear_t - dt <= 0.1:
 			snd.play("clear")
-			ui.flash("Слой зачищен! +1 жетон")
-			add_tokens(1)
+			var special := not quest.is_empty()
+			ui.flash("Цель выполнена! +2 жетона" if special else "Слой зачищен! +1 жетон")
+			add_tokens(2 if special else 1)
 			layer_feats()
 		if clear_t > 2:
 			open_molt()
@@ -1859,6 +1879,7 @@ func _draw() -> void:
 	# предупреждения
 	for q in warns:
 		draw_arc(Vector2(q.x, q.y), 56 * (1 - q.t / 1.6) + 10, 0, TAU, 32, Color(0.93, 0.38, 0.62, 0.5 + 0.5 * sin(now * 1000 / 60.0)), 3)
+	Goals.draw(self)
 	# враги
 	for e in enemies:
 		draw_enemy(e, w)
@@ -1932,14 +1953,14 @@ func _draw() -> void:
 	for s in w.segs:
 		if s.t == "sonar" or s.t == "depth":
 			sonar = true
-	for e in enemies:
-		if not (e.k == "base" or e.k == "boss" or echo or (sonar and (e.k == "chest" or e.k == "digger"))):
+	for e in Goals.marks(self) + enemies:
+		if not (e.k == "base" or e.k == "goal" or e.k == "boss" or echo or (sonar and (e.k == "chest" or e.k == "digger"))):
 			continue
 		var x: float = e.x - cam.x
 		var y: float = e.y - cam.y
 		if x > 0 and x < W and y > 0 and y < H:
 			continue
-		var col := Color("#a6ed91") if e.k == "chest" else (Color("#c7b2ff") if e.k == "digger" else Color("#ed629f"))
+		var col := Color("#a6ed91") if e.k == "chest" or e.k == "goal" else (Color("#c7b2ff") if e.k == "digger" else Color("#ed629f"))
 		# стрелка к цели и расстояние; отступы — под верхнюю и нижнюю панели
 		var tip := Vector2(clampf(x, 26, W - 26), clampf(y, 66, H - 76))
 		var dir := (Vector2(x, y) - tip).normalized()
@@ -2053,7 +2074,9 @@ func draw_enemy(e: Dictionary, w: Dictionary) -> void:
 				draw_rect(Rect2(e.x + 14, e.y - 26, 8, 8), Color("#ed629f"))
 			hp_bar(e.x, e.y - 64, 60, e.hp / e.max)
 		"tank":
-			if not sprite("tank", at + Vector2(0, 1), 40, true, 0, tint, side):
+			if e.has("cargo"):
+				Goals.draw_cargo(self, e)
+			if not sprite("tank", at + Vector2(0, 1), 54 if e.has("cargo") else 40, true, 0, tint, side):
 				draw_rect(Rect2(e.x - 12, e.y - 10, 24, 10), white if fl else Color("#2b3152"))
 				draw_rect(Rect2(e.x - 8, e.y - 16, 16, 6), Color("#ed629f"))
 				draw_rect(Rect2(e.x - 12, e.y - 3, 24, 3), Color("#111111"))
@@ -2207,8 +2230,9 @@ func begin(first_shard := "") -> void:
 	shards = [first_shard] if first_shard != "" else []
 	wake = wake_choice() if shaft == "deep" else 0
 	quake = Wake.fresh()
-	tally = {"outs": 0, "hurt": false, "hot": false, "heard": false, "back": 0, "alloys": 0, "elites": 0, "base": -99.0}
+	tally = {"outs": 0, "hurt": false, "hot": false, "heard": false, "back": 0, "alloys": 0, "elites": 0, "goals": [], "base": -99.0}
 	run_feats = []
+	goal_next = ""
 	shard_due = false
 	heart_used = false
 	spit = 0
@@ -2253,6 +2277,7 @@ func open_molt() -> void:
 	worm.oh = false
 	welds_left = Data.WELDS_PER_MOLT
 	var next_boss := layer + 1 >= run_layers
+	goal_next = Goals.pick(self, layer + 1)
 	var rs: Array = []
 	if next_boss and shaft == "deep":
 		rs = [["boss", "На самое дно", "Последний слой: ни машин, ни поверхности. Заманивай отростки в валуны и перекусывай."]]
@@ -2361,7 +2386,7 @@ func run_result(win: bool) -> Dictionary:
 		fresh.append("boss")
 	meta["best"] = best
 	# журнал забегов: по нему сверяем расчётную длину игры с настоящей
-	meta.log.append({"act": meta.act, "shaft": shaft, "layer": layer, "win": win, "sec": int(run_time), "tokens": run_tokens, "head": head_kind, "form": form(), "wake": wake, "by": "" if win else hurt_by})
+	meta.log.append({"act": meta.act, "shaft": shaft, "layer": layer, "win": win, "sec": int(run_time), "tokens": run_tokens, "head": head_kind, "form": form(), "wake": wake, "goals": tally.goals, "by": "" if win else hurt_by})
 	meta.log = meta.log.slice(-100)
 	save_meta()
 	return {"new": fresh, "best": best, "time": run_time, "by": hurt_by}

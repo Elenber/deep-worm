@@ -4,6 +4,7 @@ extends SceneTree
 ## godot --headless --path . -s tests/run_bot.gd -- <ствол или main> <ступень> <первый забег> <забегов> [голова]
 
 const Sleeper := preload("res://scripts/sleeper.gd")
+const Goals := preload("res://scripts/goals.gd")
 const DT := 1.0 / 60.0
 const LAG := 0.25
 const MISS := 28.0
@@ -42,6 +43,8 @@ func decide() -> void:
 			aim = q
 			game.boost = w.heat < 60
 			return
+	if not game.quest.is_empty() and Goals.left(game.quest) > 0:
+		return quest(at)
 	var boss = game.shown_boss()
 	if boss and boss.has("deep"):
 		return deep(boss, at)
@@ -71,6 +74,47 @@ func decide() -> void:
 		game.boost = w.heat < 85
 	else:
 		aim = Vector2(e.x, e.y + 300)
+
+## Особые цели: ближайшая труба, ближайшая машина с упреждением, ближайшая нота.
+func quest(at: Vector2) -> void:
+	var w: Dictionary = game.worm
+	var q: Dictionary = game.quest
+	match q.id:
+		"pipes":
+			var p = near(q.pipes.filter(func(p): return p.cut <= 0))
+			if p == null:
+				return
+			if (p.x + side * 110 - w.x) * side < 30:
+				side = -side
+			aim = Vector2(p.x + side * 110, game.surface_at(p.x) + 270)
+			if Goals.hot(q):
+				aim.x = p.x + (120.0 if w.x > p.x else -120.0)
+			game.boost = w.heat < 60 and absf(w.x - p.x) < 200 and not Goals.hot(q)
+		"convoy":
+			var e = near(game.enemies.filter(func(e): return e.has("cargo")))
+			if e == null:
+				aim = Vector2(Data.WW / 2.0 - q.dir * 1000 + side * 120, 700)
+				if absf(w.x - aim.x) < 50:
+					side = -side
+				return
+			var x: float = e.x + e.dir * 40
+			var under: bool = absf(w.x - x) < 40 and w.y > e.y + 110
+			if under or (absf(w.x - e.x) < 60 and w.vy < -150):
+				aim = Vector2(x, e.y - 200)
+				game.boost = w.heat < 85
+			else:
+				aim = Vector2(x + e.dir * 30, e.y + 260)
+				game.boost = w.heat < 60 and absf(w.x - x) > 500
+		"song":
+			var best: Vector2 = at
+			var bd := 1e9
+			for n in q.notes:
+				var d := at.distance_to(Vector2(n.x, n.y))
+				if d < bd:
+					bd = d
+					best = Vector2(n.x, n.y)
+			aim = best
+			game.boost = w.heat < 60 and bd > 150
 
 func pump(e: Dictionary) -> void:
 	var w: Dictionary = game.worm
@@ -128,6 +172,7 @@ func play(shaft: String, step: int, s: int, head: String) -> void:
 	game.meta.act = 1 if shaft == "main" else 4
 	game.meta.wake = 5
 	game.meta.feats = {}
+	game.meta.log = [{}]
 	game.pick_shaft = shaft
 	game.pick_wake = step
 	game.begin("ambush")
@@ -136,11 +181,17 @@ func play(shaft: String, step: int, s: int, head: String) -> void:
 	var secs: Array = []
 	var hps: Array = []
 	var lens: Array = []
+	var kinds: Array = []
+	var lost := false
+	var kind := ""
 	while t < LIMIT:
 		if game.ui.ov_molt.visible or game.ui.ov_shard.visible:
 			secs.append(roundi(t - at))
 			hps.append(roundi(game.worm.hp))
 			lens.append(game.worm.segs.size())
+			kinds.append(kind + ("!" if lost else ""))
+			kind = game.goal_next
+			lost = false
 			at = t
 			molt()
 			game.choose_route("boss" if game.layer + 1 == game.run_layers else "ore")
@@ -153,9 +204,11 @@ func play(shaft: String, step: int, s: int, head: String) -> void:
 			aim += Vector2(randf() - 0.5, randf() - 0.5) * MISS * 2
 		game.mouse = aim - game.cam
 		game.update(DT)
+		lost = lost or (kind != "" and game.quest.is_empty())
 		t += DT
 	secs.append(roundi(t - at))
 	print("row|%s|%d|%d|%s|%d|%s|%d|%s|%s|%s|%d|%s" % [shaft, step, s, head, int(game.won), game.layer, roundi(t), secs, hps, lens, game.run_tokens, "" if game.won else ("время" if t >= LIMIT else game.hurt_by)])
+	print("goals|", "|".join(PackedStringArray(range(kinds.size()).filter(func(i): return kinds[i] != "").map(func(i): return "%s:%d" % [kinds[i], secs[i]]))))
 	print("feats|", "|".join(PackedStringArray(game.run_feats)))
 
 func _process(_dt: float) -> bool:

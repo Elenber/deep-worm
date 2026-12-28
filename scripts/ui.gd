@@ -41,6 +41,7 @@ var opt_btn: Button
 var skip_btn: Button
 var guide_box: PanelContainer
 var guide_lbl: Label
+var molt_goal: Label
 var heads_of: Array = [] # заголовки трёх шагов линьки
 var bossbar: VBoxContainer
 var boss_fill: ColorRect
@@ -390,6 +391,8 @@ func setup(g) -> void:
 	synergy_lbl.custom_minimum_size.y = 54
 	v.add_child(synergy_lbl)
 	v.add_child(heads_of[2])
+	molt_goal = label("", 14, ACC, false, true)
+	v.add_child(molt_goal)
 	molt_warn = label("", 14, RED, false, true)
 	molt_warn.visible = false
 	v.add_child(molt_warn)
@@ -876,6 +879,10 @@ func show_molt(opts: Array, routes: Array) -> void:
 	var lines: Array = Story.MOLT["deep" if game.shaft == "deep" else "shaft" if game.shaft != "" else "main"]
 	molt_story.text = Story.WAKE_MOLT if game.wake > 0 and game.layer == 1 else lines[clampi(game.layer - 1, 0, lines.size() - 1)]
 	molt_warn.visible = false
+	molt_goal.visible = game.goal_next != ""
+	if molt_goal.visible:
+		var gl: Dictionary = Data.GOALS[game.goal_next]
+		molt_goal.text = "Цель: «%s» и базы, 2 жетона. %s" % [gl.n, gl.d]
 	pick_sel = null
 	swap_sel = null
 	clear(picks_box)
