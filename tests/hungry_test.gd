@@ -83,7 +83,19 @@ func run() -> void:
 	for i in 3:
 		game.clock += 2.0
 		game.lesson.did("dive")
-	for i in 3: game.lesson.did("dash")
+	# рывок: подсказка следит за кнопкой
+	game.air = true; game.dashes = 1; game.was_boost = true
+	check(game.lesson.text() == "Отпусти кнопку!", "в полёте с зажатой кнопкой просит отпустить")
+	game.was_boost = false
+	check(game.lesson.text().begins_with("Теперь нажми"), "отпустил — просит нажать")
+	# дома не кончаются раньше уроков и встают за экраном
+	for q in game.city.cols: q.list.clear()
+	for i in 60: game.lesson.step()
+	var up: Array = game.city.cols.filter(func(q): return not q.list.is_empty())
+	var stand := 0
+	for q in up: stand += q.list.size()
+	check(stand >= 45 and up.all(func(q): return absf(q.x - game.pos.x) > 600), "пока идут уроки, дома достраиваются за экраном: %d" % stand)
+	for i in 2: game.lesson.did("dash")
 	check(game.lesson.key() == "level", "уроки закрываются действием")
 	game.gain(game.need())
 	game.ask(); game.take(0)

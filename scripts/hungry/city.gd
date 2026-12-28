@@ -61,6 +61,12 @@ func build() -> void:
 				break
 		x = end
 
+## Новый дом посреди захода.
+func add_house(x: float, kind: int, wide: int, high: int) -> void:
+	for i in wide:
+		add_col(x + i * BW, kind, high)
+	houses += 1
+
 func add_col(x: float, kind: int, high: int) -> void:
 	var ground: float = g.top_at(x)
 	var list: Array = []
