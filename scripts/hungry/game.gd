@@ -3,6 +3,7 @@ extends Node2D
 ## Самостоятельная пробная версия: от большой игры взяты земля, картинки и звук.
 
 const Tune := preload("res://scripts/hungry/tune.gd")
+const Events := preload("res://scripts/hungry/events.gd")
 const City := preload("res://scripts/hungry/city.gd")
 const Art := preload("res://scripts/art.gd")
 const C := 5
@@ -25,6 +26,7 @@ var cam: Camera2D
 var snd: Node
 var hud
 var city
+var events
 var font: Font = preload("res://assets/fonts/RussoOne-Regular.ttf")
 
 var save := {"food": 0, "ups": {}, "runs": 0, "best": 0.0, "won": 0, "mute": 0}
@@ -44,6 +46,7 @@ var ang := 0.0
 var air := false
 var dashes := 0
 var combo := 0
+var leaps := 0            # рывков в этом полёте
 var meals := 0            # съедено с прошлого рывка
 var best_combo := 0
 var was_boost := false
@@ -96,6 +99,7 @@ func _ready() -> void:
 	apply_mute()
 	get_window().min_size = Vector2i(960, 540)
 	city = City.new(self)
+	events = Events.new(self)
 	hud = preload("res://scripts/hungry/hud.gd").new()
 	add_child(hud)
 	reset()
@@ -255,6 +259,7 @@ func reset() -> void:
 	scars = []
 	gen_ground()
 	city.build()
+	events.reset()
 	foes = []; folk = []; shots = []; bits = []; pops = []; rings = []
 	clock = 0.0
 	span = Tune.TIME + 8.0 * up("belly")
@@ -268,6 +273,8 @@ func reset() -> void:
 	air = false
 	dashes = dash_max()
 	combo = 0
+	leaps = 0
+	meals = 0
 	best_combo = 0
 	trail = [pos]
 	for i in 60:
@@ -280,13 +287,16 @@ func reset() -> void:
 	spawn_cd = 6.0
 	for i in 70:
 		var x := randf_range(320, WW - 150)
-		folk.append({"x": x, "dir": 1.0 if randf() < 0.5 else -1.0, "v": randf_range(28, 60), "c": [Color("#ed8fb4"), Color("#ffd58a"), Color("#a8e6f0"), Color("#f1f0e8")].pick_random(), "t": randf() * 9, "car": randf() < 0.3})
+		add_folk(x, randf() < 0.3)
 	for x in [980.0, 1500.0, 2100.0, 2640.0]:
 		add_foe("bunker", x + randf_range(-40, 40), 0.0)
 	place_body()
 	cam.zoom = Vector2.ONE * zoom_want()
 	cam.position = cam_goal()
 	cam.reset_smoothing()
+
+func add_folk(x: float, car: bool) -> void:
+	folk.append({"x": x, "dir": 1.0 if randf() < 0.5 else -1.0, "v": randf_range(28, 60), "c": [Color("#ed8fb4"), Color("#ffd58a"), Color("#a8e6f0"), Color("#f1f0e8")].pick_random(), "t": randf() * 9, "car": car})
 
 func begin() -> void:
 	reset()
@@ -375,6 +385,7 @@ func step(dt: float) -> void:
 	move(dt)
 	eat(dt)
 	city.step(dt)
+	events.step(dt)
 	step_foes(dt)
 	step_folk(dt)
 	step_shots(dt)
@@ -421,6 +432,7 @@ func move(dt: float) -> void:
 		ang = dir
 		if press and dashes > 0:
 			dashes -= 1
+			leaps += 1
 			meals = 0
 			ang = want
 			vel = Vector2.from_angle(want) * maxf(run * 1.75, sp)
@@ -429,6 +441,8 @@ func move(dt: float) -> void:
 			snd.play("dash")
 		if pos.y > line_at(pos.x) + 6:
 			air = false
+			leaps = 0
+			meals = 0
 			dashes = dash_max()
 			end_combo()
 			shake = maxf(shake, 5 * s)
@@ -455,6 +469,7 @@ func leave_ground(boost: bool) -> void:
 	var r := (46.0 + 26.0 * up("slam")) * s * (1.35 if boost else 1.0)
 	rings.append({"p": pos, "l": 1.0, "r": r})
 	city.bite(pos, r, power() * (1.5 if boost else 1.0), 0.6, 0.15)
+	events.bite(pos, r, power() * 2)
 	for f in foes.duplicate():
 		if f.p.distance_to(pos) < r + 20:
 			hurt(f, power() * 2)
@@ -492,6 +507,7 @@ func eat(dt: float) -> void:
 		# прочный этаж тормозит, мелочь пролетаем насквозь
 		vel *= 0.72 if res.y > 0 else 0.965
 		shake = maxf(shake, 3.0 + res.y)
+	events.bite(pos, r, power())
 	for f in foes.duplicate():
 		if f.t < clock and f.p.distance_to(pos) < r + 16:
 			f.t = clock + 0.12
@@ -507,6 +523,9 @@ func eat(dt: float) -> void:
 		for i in range(1, segs.size() - 1, 2):
 			if segs[i].y < line_at(segs[i].x):
 				city.bite(segs[i], 15.0 * size(), power() * 0.25 * up("spikes"), 0.7, 0.3)
+
+func add_time(n: float) -> void:
+	left = minf(span, left + n)
 
 func gain(n: float) -> void:
 	food += n
@@ -528,12 +547,16 @@ func swallow(p: Vector2, n: float, col: Color) -> void:
 		combo += 1
 		best_combo = maxi(best_combo, combo)
 		meals += 1
-		if meals >= Tune.MEALS or n >= 3.0 and col == Color("#ed629f"):
+		if meals >= meals_need() or n >= 3.0 and col == Color("#ed629f"):
 			meals = 0
 			dashes = mini(dash_max(), dashes + 1)
 	gain(n * combo_k())
 	burst(p, 5, col, 220, true)
 	snd.play("eat", 0.0, minf(1.7, 0.9 + combo * 0.02) / pow(size(), 0.3))
+
+## Чем дольше летишь, тем труднее вернуть рывок: рано или поздно придётся нырнуть.
+func meals_need() -> int:
+	return Tune.MEALS[stage] + Tune.TIRED * leaps
 
 func combo_k() -> float:
 	return minf(1.5, 1.0 + combo * 0.01)
@@ -563,6 +586,15 @@ func dust(x: float, y: float) -> void:
 func alarm() -> float:
 	return minf(10.0, city.share() * 9.0 + clock / 28.0)
 
+## Машины заходят с обеих сторон, но не из воздуха перед носом.
+func call_army(tanks: int, drones: int) -> void:
+	for i in tanks + drones:
+		var side := 1.0 if i % 2 == 0 else -1.0
+		var x := clampf(pos.x + side * (700 + 90 * i), 40, WW - 40)
+		if absf(x - pos.x) < 400:
+			x = clampf(pos.x - side * (700 + 90 * i), 40, WW - 40)
+		add_foe("tank" if i < tanks else "drone", x, 0.0 if i < tanks else line_at(x) - randf_range(180, 340))
+
 func add_foe(k: String, x: float, y: float) -> void:
 	foes.append({"k": k, "p": Vector2(x, y), "hp": Tune.FOES[k].hp * (1.0 + stage * 0.6), "cd": randf_range(1, 2.5), "t": 0.0, "hit": 0.0, "side": 1.0})
 
@@ -573,6 +605,9 @@ func hurt(f: Dictionary, d: float) -> void:
 		foes.erase(f)
 		swallow(f.p, Tune.FOES[f.k].food, Color("#ed629f"))
 		say(f.p + Vector2(0, -20), "+%d" % roundi(Tune.FOES[f.k].food * combo_k()), Color("#a6ed91"))
+		if events.siren > 0:
+			add_time(Tune.SIREN_TIME)
+			say(f.p + Vector2(0, -44), "+%.1f с" % Tune.SIREN_TIME, Color("#ffd58a"))
 		if f.k != "drone":
 			snd.play("boom")
 
@@ -786,6 +821,7 @@ func _draw() -> void:
 	for f in foes:
 		var tint := Color(2.4, 2.4, 2.4) if f.hit > 0 else Color.WHITE
 		part(f.k, f.p + Vector2(0, 2), Tune.FOES[f.k].w, 0, f.k != "drone", tint, Vector2(f.side, 1))
+	events.draw(self)
 	draw_worm()
 	for b in shots:
 		draw_circle(b.p, 5, Color("#191b32"))
@@ -830,6 +866,8 @@ func draw_worm() -> void:
 			var p := pos + Vector2((i - (dash_max() - 1) / 2.0) * 16 * s, -46 * s)
 			draw_circle(p, 5.5 * s, Color("#191b32"))
 			draw_circle(p, 4 * s, Color("#a6ed91") if i < dashes else Color("#4b5178"))
+			if i == dashes and meals > 0:
+				draw_arc(p, 4.6 * s, -PI / 2, -PI / 2 + TAU * minf(1.0, float(meals) / meals_need()), 20, Color("#ffd58a"), 2 * s)
 
 func draw_folk(f: Dictionary) -> void:
 	var p := Vector2(f.x, stand_at(f.x))

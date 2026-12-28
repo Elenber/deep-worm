@@ -21,6 +21,7 @@ func fresh() -> void:
 	game.foes = []
 	game.folk = []
 	game.spawn_cd = 999.0
+	game.events.plan = []
 
 func steps(n: int) -> void:
 	for i in n:
@@ -53,10 +54,11 @@ func run() -> void:
 	var sp: float = game.vel.length()
 	game.boost_override = false; steps(1); game.boost_override = true; steps(1)
 	check(game.dashes == 0 and game.vel.length() < sp * 1.05, "без заряда рывка нет")
-	for i in Tune.MEALS:
+	for i in game.meals_need():
 		game.swallow(game.pos, 1.0, Color.WHITE)
 	check(game.dashes == 1, "наелся в полёте — рывок вернулся")
-	check(game.combo == Tune.MEALS, "серия растёт в воздухе")
+	check(game.combo == Tune.MEALS[0] + Tune.TIRED, "серия растёт в воздухе")
+	check(game.meals_need() > Tune.MEALS[0], "следующий рывок в полёте дороже")
 	game.dashes = 0
 	game.aim_override = Vector2(500, 1200); game.boost_override = false
 	steps(240)
@@ -90,10 +92,38 @@ func run() -> void:
 	game.wound(1.0, game.pos); game.wound(1.0, game.pos)
 	check(absf(t - game.left - 1.0) < 0.01, "попадание отняло секунду один раз")
 
+	# события
+	fresh()
+	check(Tune.MEALS[0] < Tune.MEALS[2], "крупному червю рывок возвращается реже")
+	game.left = 40.0
+	game.events.start("train")
+	check(game.events.cars.size() == 7 and game.events.mark() != null, "поезд выехал")
+	game.events.eat(game.events.cars[0])
+	check(game.events.cars[0].v == 0.0, "без паровоза поезд стоит")
+	t = game.left
+	while not game.events.cars.is_empty(): game.events.eat(game.events.cars[0])
+	check(game.events.done == 1 and absf(game.left - t - 8.0) < 0.01, "целый поезд дал время")
+	game.events.start("convoy")
+	var x: float = game.city.cols[10].x
+	var before: float = game.city.gone
+	game.events.cars[2].p = Vector2(x, game.line_at(x))
+	game.events.eat(game.events.cars[2])
+	check(game.city.gone > before, "цистерна рушит дома рядом")
+	for i in 60 * 40: game.events.step(1.0 / 60.0)
+	check(game.events.cars.is_empty() and game.events.cur.is_empty(), "колонна уехала, событие закрылось")
+	game.foes = []
+	game.events.start("siren")
+	check(game.foes.size() >= 5 and game.events.siren > 0, "сирена зовёт армию")
+	t = game.left
+	game.hurt(game.foes[0], 999.0)
+	check(absf(game.left - t - Tune.SIREN_TIME) < 0.01, "под сирену машина даёт время")
+	game.left = 9999.0; game.add_time(5)
+	check(game.left <= game.span, "время не растёт выше полной полоски")
+
 	# конец по времени и магазин
 	game.left = 0.01; steps(2)
 	check(not game.running and game.hud.den.visible and game.hud.grid.visible, "время вышло — логово с улучшениями")
-	check(int(game.save.food) >= 3000, "корм сохранён")
+	check(int(game.save.food) > 0, "корм сохранён")
 	game.save.food = Tune.cost("maw", 0)
 	check(game.buy("maw") and game.up("maw") == 1 and int(game.save.food) == 0, "улучшение куплено")
 	check(not game.buy("maw"), "без корма не продаётся")

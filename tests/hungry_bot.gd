@@ -40,7 +40,7 @@ func run() -> void:
 			can.sort_custom(func(x, y): return game.price(x) < game.price(y))
 			game.buy(can[0])
 			spent.append(can[0])
-		print("вылазка %d: %d с, город %d%%, корм %d, %s, попаданий %d, полёт %d, шаг ср %.1f макс %.1f мс, куплено %s" % [n + 1, game.clock, game.city.share() * 100, game.food, Tune.NAMES[game.stage], game.hits, game.best_combo, float(Time.get_ticks_msec() - t0) / steps, worst / 1000.0, spent])
+		print("вылазка %d: %d с, город %d%%, корм %d, %s, событий %d, попаданий %d, полёт %d, шаг ср %.1f макс %.1f мс, куплено %s" % [n + 1, game.clock, game.city.share() * 100, game.food, Tune.NAMES[game.stage], game.events.done, game.hits, game.best_combo, float(Time.get_ticks_msec() - t0) / steps, worst / 1000.0, spent])
 		if game.won_now:
 			break
 	quit()
@@ -49,6 +49,10 @@ func run() -> void:
 func pick():
 	var best = null
 	var bv := 0.0
+	# событие рядом важнее домов
+	var at = game.events.mark()
+	if at != null and at.x > 60 and at.x < game.WW - 60 and absf(at.x - game.pos.x) < 800:
+		return {"x": at.x + game.events.cars[0].dir * game.events.cars[0].v * 0.4, "list": [{"y": at.y}]}
 	for c in game.city.cols:
 		if c.list.is_empty():
 			continue

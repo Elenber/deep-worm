@@ -44,7 +44,7 @@ func setup(game) -> void:
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar.draw.connect(draw_bar)
 	run.add_child(bar)
-	msg = text("", 54, ACC)
+	msg = text("", 46, ACC)
 	msg.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	place(msg, 0.24)
 	run.add_child(msg)
@@ -64,7 +64,7 @@ func setup(game) -> void:
 	col.add_child(title)
 	result = text("", 18, DIM)
 	col.add_child(result)
-	how = text("Веди червя мышью: под землёй он плывёт, из-под земли вылетает.\nЛевая кнопка или Shift — разгон. В полёте это рывок к курсору; съел пять штук — рывок вернулся.\nСъедобно всё. Чем больше съел, тем крупнее вырос. Попадания отнимают время.", 19, INK)
+	how = text("Веди червя мышью: под землёй он плывёт, из-под земли вылетает.\nЛевая кнопка или Shift — разгон. В полёте это рывок к курсору; наелся — рывок вернулся.\nСъедобно всё. Чем больше съел, тем крупнее вырос. Попадания отнимают время.", 19, INK)
 	col.add_child(how)
 	grid = GridContainer.new()
 	grid.columns = 5
@@ -227,6 +227,8 @@ func show_den() -> void:
 			var bits: Array = ["корм +%d" % roundi(g.food), "размер: %s" % Tune.NAMES[g.stage]]
 			if g.best_combo >= 5:
 				bits.append("лучший полёт ×%d" % g.best_combo)
+			if g.events.done > 0:
+				bits.append("событий собрано %d" % g.events.done)
 			if g.hits > 0:
 				bits.append("попаданий %d" % g.hits)
 			bits.append("новый рекорд!" if g.new_best else "рекорд %d%%" % roundi(float(g.save.best) * 100))
@@ -286,10 +288,38 @@ func draw_bar() -> void:
 	bar.draw_rect(Rect2(x - 4, 48, wd + 8, 12), BG)
 	bar.draw_rect(Rect2(x, 51, wd * grow, 6), Color("#ffd58a"))
 	put(Tune.NAMES[n], x, 80, wd, 17, INK)
+	var ev: String = g.events.label()
+	if ev != "":
+		put(ev, x, 106, wd, 18, Color("#ffd58a"))
+	if g.events.siren > 0:
+		edges(0.24 + 0.1 * sin(g.now * 6))
+	var at = g.events.mark()
+	if at != null:
+		arrow(at)
 	put("Город: %d%%" % floori(g.city.share() * 100), 24, 40, 260, 24, INK, HORIZONTAL_ALIGNMENT_LEFT)
 	put("Корм: %d" % roundi(g.food), W - 284, 40, 260, 24, ACC, HORIZONTAL_ALIGNMENT_RIGHT)
 	if g.combo >= 5:
 		put("×%d" % g.combo, W - 284, 72, 260, 26, Color("#ffd58a"), HORIZONTAL_ALIGNMENT_RIGHT)
+
+## Розовые края экрана, пока воет сирена.
+func edges(a: float) -> void:
+	var W: float = bar.size.x
+	var H: float = bar.size.y
+	var on := Color(RED, a)
+	var no := Color(RED, 0)
+	for q in [[Vector2(0, 0), Vector2(0, H), Vector2(110, H), Vector2(110, 0)], [Vector2(W, 0), Vector2(W, H), Vector2(W - 110, H), Vector2(W - 110, 0)]]:
+		bar.draw_polygon(PackedVector2Array(q), PackedColorArray([on, on, no, no]))
+
+## Событие за краем экрана: стрелка в его сторону.
+func arrow(at: Vector2) -> void:
+	var p: Vector2 = (at - g.cam.position) * g.cam.zoom.x + bar.size / 2
+	if p.x > 30 and p.x < bar.size.x - 30:
+		return
+	var dir := -1.0 if p.x < 30 else 1.0
+	var tip := Vector2(34 if dir < 0 else bar.size.x - 34, clampf(p.y, 130, bar.size.y - 80))
+	tip.x += dir * 5 * sin(g.now * 9)
+	for s in [18.0, 13.0]:
+		bar.draw_colored_polygon(PackedVector2Array([tip + Vector2(dir * s, 0), tip + Vector2(-dir * s * 0.7, -s), tip + Vector2(-dir * s * 0.7, s)]), BG if s > 14 else Color("#ffd58a"))
 
 func put(t: String, x: float, y: float, wd: float, sz: int, col: Color, al := HORIZONTAL_ALIGNMENT_CENTER) -> void:
 	bar.draw_string_outline(font, Vector2(x, y), t, al, wd, sz, 7, BG)
