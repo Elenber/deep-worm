@@ -91,20 +91,20 @@ func _process(_dt: float) -> bool:
 	if frame != 3:
 		return false
 	game.set_process(false)
-	game.meta.merge({"tokens": 50, "tut": 1, "act": 2, "closed": {"sand": 1, "ash": 1}, "best": {}, "seen": {}, "log": [], "forms": {}, "form": {},
+	game.meta.merge({"tokens": 50, "tut": 1, "act": 2, "closed": {"sand": 1, "ash": 1, "gas": 1}, "best": {}, "seen": {}, "log": [], "forms": {}, "form": {},
 		"opts": {"sfx": 0.0, "amb": 0.0, "shake": 1.0, "pop": 1}}, true)
 
 	# путь к третьему акту
 	game.pick_shaft = "deep"
 	check(game.shaft_choice() == "crystal", "во втором акте на дно не пускают")
 	game.ui.show_menu()
-	check(game.ui.shaft_box.get_child_count() == 3 and not game.ui.forms_box.visible, "во втором акте нет ни дна, ни обликов")
+	check(game.ui.shaft_box.get_child_count() == 4 and not game.ui.forms_box.visible, "во втором акте нет ни дна, ни обликов")
 	game.pick_shaft = "crystal"
 	game.begin()
 	game.victory()
-	check(int(game.meta.act) == 3, "третий ствол открывает третий акт")
+	check(int(game.meta.act) == 3, "последний ствол открывает третий акт")
 	game.ui.show_menu()
-	check(game.ui.shaft_box.get_child_count() == 4 and game.shaft_choice() == "deep", "в меню появилось дно")
+	check(game.ui.shaft_box.get_child_count() == 5 and game.shaft_choice() == "deep", "в меню появилось дно")
 	check(game.ui.forms_box.visible and game.ui.forms_box.get_child_count() == 3, "у головы три облика")
 
 	# спуск

@@ -40,7 +40,7 @@ func _process(_dt: float) -> bool:
 	game.victory()
 	check(int(game.meta.act) == 2 and game.ui.over_story.text == Story.WIN.act1, "победа открывает второй акт и рассказывает историю")
 	game.ui.show_menu()
-	check(game.ui.shaft_box.visible and game.ui.shaft_box.get_child_count() == 3, "в меню три ствола")
+	check(game.ui.shaft_box.visible and game.ui.shaft_box.get_child_count() == 4, "в меню четыре ствола")
 
 	# стволы
 	for k in Data.SHAFTS:
@@ -59,8 +59,8 @@ func _process(_dt: float) -> bool:
 				e.t = 0.0
 		tick(400)
 		game.victory()
-	check(int(game.meta.act) == 3 and game.meta.closed.size() == 3, "три ствола закрывают второй акт")
-	check(game.ui.over_story.text == Story.WIN.shaft3, "у третьего ствола своя развязка")
+	check(int(game.meta.act) == 3 and game.meta.closed.size() == 4, "четыре ствола закрывают второй акт")
+	check(game.ui.over_story.text == Story.WIN.shaft4, "у четвёртого ствола своя развязка")
 	game.pick_shaft = "sand"
 	game.begin()
 	game.victory()
@@ -71,7 +71,7 @@ func _process(_dt: float) -> bool:
 		game.begin()
 		game.game_over()
 		check((game.ui.over_story.text == Story.LOSS[i]) if i < 10 else not game.ui.over_story.visible, "поражение %d" % (i + 1))
-	check(game.meta.log.size() == 16, "журнал забегов ведётся")
+	check(game.meta.log.size() == 17, "журнал забегов ведётся")
 
 	# осколки
 	fresh(1)

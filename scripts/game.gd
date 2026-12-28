@@ -11,6 +11,7 @@ const META_PATH := "user://deepworm-meta.json"
 
 @onready var ui = $UI
 
+const Gas := preload("res://scripts/gas.gd")
 const Goals := preload("res://scripts/goals.gd")
 const Wake := preload("res://scripts/wake.gd")
 const Sleeper := preload("res://scripts/sleeper.gd")
@@ -58,6 +59,7 @@ var run_layers := Data.RUN_LAYERS
 var wake := 0            # ступень Пробуждения в этом забеге
 var pick_wake := -1      # выбранная в меню; -1 — следующая непройденная
 var quake: Dictionary = Wake.fresh()
+var gas: Array = []       # карманы Газового ствола
 var quest := {}          # особая цель слоя, пусто — разрушить базы
 var goal_next := ""       # цель следующего слоя: её видно на линьке
 var tally := {}          # счётчики забега для подвигов
@@ -525,6 +527,7 @@ func start_layer() -> void:
 			enemies.append(mk_enemy("digger", x, surface_at(x) + 400 + randf() * 300, 40.0 + layer * 8, {"a": 0.0}))
 	quest = Goals.make(self, goal_next)
 	goal_next = ""
+	Gas.fill(self)
 	if route == "chest" and not boss_l:
 		var x: float = place.call()
 		var y := surface_at(x) + 300 + randf() * 250
@@ -679,6 +682,7 @@ func carve(px: float, py: float, r: int, collect: bool) -> int:
 
 func explode(x: float, y: float, r: float, dmg: float, friendly := false) -> void:
 	carve(x, y, roundi(r / C), false)
+	Gas.spark(self, x, y, r)
 	if r < 60:
 		snd.play("boom", far(x, y))
 	burst(x, y, 18, Color("#ffb347"), 260, 0.5)
@@ -1528,6 +1532,9 @@ func update(dt: float) -> void:
 	tutor.update(dt)
 	if shaft != "":
 		tutor.hint("shaft_" + shaft)
+	Gas.update(self, dt)
+	if not running:
+		return
 	Goals.update(self, dt)
 	var left := enemies.filter(func(e): return e.k == "base" or e.k == "boss").size() + Goals.left(quest)
 	ui.set_targets(left)
@@ -1879,6 +1886,7 @@ func _draw() -> void:
 	# предупреждения
 	for q in warns:
 		draw_arc(Vector2(q.x, q.y), 56 * (1 - q.t / 1.6) + 10, 0, TAU, 32, Color(0.93, 0.38, 0.62, 0.5 + 0.5 * sin(now * 1000 / 60.0)), 3)
+	Gas.draw(self)
 	Goals.draw(self)
 	# враги
 	for e in enemies:
@@ -2250,14 +2258,16 @@ func begin(first_shard := "") -> void:
 	ui.hide_overlays()
 	running = true
 
-## Выбранный в меню ствол, а без выбора — первый незакрытый; когда закрыты все, ведёт на дно.
+## Выбранный в меню ствол, а без выбора — первый незакрытый; с третьего акта ведёт на дно.
 func shaft_choice() -> String:
 	if Data.SHAFTS.has(pick_shaft) or (pick_shaft == "deep" and int(meta.act) >= 3):
 		return pick_shaft
+	if int(meta.act) >= 3:
+		return "deep"
 	for k in Data.SHAFTS:
 		if not meta.closed.has(k):
 			return k
-	return "deep" if int(meta.act) >= 3 else Data.SHAFTS.keys()[0]
+	return Data.SHAFTS.keys()[0]
 
 func open_molt() -> void:
 	running = false
@@ -2344,7 +2354,7 @@ func progress() -> Dictionary:
 		if int(meta.act) >= 2:
 			return {"story": Story.WIN.again, "news": ""}
 		meta.act = 2
-		return {"story": Story.WIN.act1, "news": "Открыт второй акт: три ствола со своими правилами и сплавы модулей."}
+		return {"story": Story.WIN.act1, "news": "Открыт второй акт: четыре ствола со своими правилами и сплавы модулей."}
 	if shaft == "deep":
 		if int(meta.act) >= 4:
 			return wake_progress()
@@ -2355,10 +2365,13 @@ func progress() -> Dictionary:
 	meta.closed[shaft] = 1
 	pick_shaft = ""
 	var n: int = meta.closed.size()
+	# ствол мог появиться в обновлении, когда игрок уже спустился на дно
+	if int(meta.act) >= 3:
+		return {"story": Story.WIN.late, "news": "Закрыто стволов: %d из %d." % [n, Data.SHAFTS.size()]}
 	if n < Data.SHAFTS.size():
 		return {"story": Story.WIN["shaft%d" % n], "news": "Закрыто стволов: %d из %d." % [n, Data.SHAFTS.size()]}
 	meta.act = 3
-	return {"story": Story.WIN.shaft3, "news": "Открыт третий акт: спуск на дно и облики голов."}
+	return {"story": Story.WIN.shaft4, "news": "Открыт третий акт: спуск на дно и облики голов."}
 
 ## Победа на новой ступени открывает следующую.
 func wake_progress() -> Dictionary:

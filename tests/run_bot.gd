@@ -217,7 +217,7 @@ func _process(_dt: float) -> bool:
 		return false
 	game.set_process(false)
 	game.mouse_override = Vector2.ZERO
-	game.meta.merge({"tut": 1, "heads": {"drill": 1, "maw": 1, "ram": 1}, "closed": {"sand": 1, "crystal": 1, "ash": 1}, "opts": {"sfx": 0.0, "amb": 0.0, "shake": 0.0, "pop": 0}}, true)
+	game.meta.merge({"tut": 1, "heads": {"drill": 1, "maw": 1, "ram": 1}, "closed": {"sand": 1, "crystal": 1, "ash": 1, "gas": 1}, "opts": {"sfx": 0.0, "amb": 0.0, "shake": 0.0, "pop": 0}}, true)
 	var a := OS.get_cmdline_user_args()
 	for i in int(a[3]):
 		play(a[0], int(a[1]), int(a[2]) + i, a[4] if a.size() > 4 else "drill")

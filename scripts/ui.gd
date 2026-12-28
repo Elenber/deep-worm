@@ -922,16 +922,18 @@ func render_menu() -> void:
 	shaft_head.visible = shaft_box.visible and act < 4
 	shaft_head.text = "Ствол: закрыто %d из %d" % [game.meta.closed.size(), Data.SHAFTS.size()]
 	clear(shaft_box)
-	shaft_box.columns = 4 if act >= 3 else 3
+	shaft_box.columns = 5 if act >= 3 else 4
 	for k in Data.SHAFTS:
 		var s: Dictionary = Data.SHAFTS[k]
 		var b := pick_button(s.n, s.d, "Закрыт" if game.meta.closed.has(k) else "", INK, game.shaft_choice() == k)
+		b.custom_minimum_size.x = 200 if act >= 3 else 244
 		b.pressed.connect(func():
 			game.pick_shaft = k
 			render_menu())
 		shaft_box.add_child(b)
 	if act >= 3:
 		var deep := pick_button(Data.DEEP.n, Data.DEEP.d, "Пройдено" if act >= 4 else "Третий акт", ACC, game.shaft_choice() == "deep")
+		deep.custom_minimum_size.x = 200
 		deep.pressed.connect(func():
 			game.pick_shaft = "deep"
 			render_menu())
