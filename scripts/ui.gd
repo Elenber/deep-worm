@@ -84,6 +84,13 @@ var story_lbl: Label           # история в меню
 var molt_story: Label
 var over_story: Label
 var shaft_head: Label
+var forms_head: Label
+var forms_box: GridContainer
+var ov_fin: ColorRect
+var fin_lbl: Label
+var fin_btn: Button
+var fin_step := 0
+var fin_done := Callable()
 var shaft_box: GridContainer
 var alloys_box: GridContainer
 var alloys_head: Label
@@ -267,6 +274,10 @@ func setup(g) -> void:
 	v.add_child(heads_head)
 	heads_box = picks_grid()
 	v.add_child(heads_box)
+	forms_head = label("", 16, INK, true)
+	v.add_child(forms_head)
+	forms_box = picks_grid()
+	v.add_child(forms_box)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	v.add_child(row)
@@ -286,6 +297,20 @@ func setup(g) -> void:
 	opt_btn = side_button("Настройки")
 	opt_btn.pressed.connect(open_settings)
 	row.add_child(opt_btn)
+	pin_row(v, row)
+
+	var sf := overlay(root, 640)
+	ov_fin = sf[0]
+	ov_fin.color = Color(0.04, 0.04, 0.1, 0.97)
+	fin_lbl = label("", 24, ACC, true, true)
+	fin_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	fin_lbl.custom_minimum_size.y = 110
+	fin_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	sf[1].add_child(fin_lbl)
+	fin_btn = main_button("Дальше")
+	fin_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	fin_btn.pressed.connect(func(): finale_step(fin_step + 1))
+	sf[1].add_child(fin_btn)
 
 	var su := overlay(root)
 	ov_mods = su[0]
@@ -546,8 +571,27 @@ func update_hud(w: Dictionary, tri: Array) -> void:
 	seg_strip.queue_redraw()
 
 func hide_overlays() -> void:
-	for o in [ov_start, ov_molt, ov_over, ov_pause, ov_mods, ov_set, ov_shard]:
+	for o in [ov_start, ov_molt, ov_over, ov_pause, ov_mods, ov_set, ov_shard, ov_fin]:
 		o.visible = false
+
+## Развязка: по одной фразе на экран, потом итоги забега.
+func show_finale(done: Callable) -> void:
+	bossbar.visible = false
+	hide_card()
+	fin_done = done
+	ov_fin.visible = true
+	finale_step(0)
+
+func finale_step(i: int) -> void:
+	fin_step = i
+	if i >= Story.FINALE.size():
+		ov_fin.visible = false
+		fin_done.call()
+		return
+	fin_lbl.text = Story.FINALE[i]
+	fin_lbl.modulate.a = 0.0
+	create_tween().tween_property(fin_lbl, "modulate:a", 1.0, 0.8)
+	fin_btn.grab_focus()
 
 func show_menu() -> void:
 	hide_overlays()
@@ -620,25 +664,26 @@ const ADVICE := {
 	"взрыв": "Мины и артиллерия бьют по месту, где ты был. После «засёк!» смени направление.",
 	"бур": "Не стой под комбайном, пока он бурит. Жди сбоку и бей, когда он застрянет.",
 	"насос": "Перед выбросом трубы краснеют. Перегрызай трубу рывком и сразу уходи в сторону.",
+	"отросток": "Держи валун между собой и отростком: он влетит в камень и застрянет. Тогда кусай светящуюся шею.",
 	"броня": "О борт босса голова бьётся сама. Заходи только снизу, в открытое днище.",
 }
 
 func show_over(win: bool, r: Dictionary) -> void:
 	bossbar.visible = false
 	hide_card()
-	over_title.text = "Победа! %s уничтожен" % game.boss_name() if win else "Червь уничтожен"
+	over_title.text = ("Он снова спит" if game.shaft == "deep" else "Победа! %s уничтожен" % game.boss_name()) if win else "Червь уничтожен"
 	over_title.add_theme_color_override("font_color", ACC if win else RED)
 
 	over_story.text = r.get("story", "")
 	over_story.visible = over_story.text != ""
 	clear(over_track)
 	for i in range(1, game.run_layers + 1):
-		var name: String = ("Насос" if game.pump_boss() else "Комбайн") if i == game.run_layers else "Слой %d" % i
+		var name: String = ("Дно" if game.shaft == "deep" else "Насос" if game.pump_boss() else "Комбайн") if i == game.run_layers else "Слой %d" % i
 		var done: bool = win or i < game.layer
 		var here: bool = not win and i == game.layer
 		var state := "пройден" if done else ("ты здесь" if here else "впереди")
 		if done and i == game.run_layers:
-			state = "повержен"
+			state = "спит" if game.shaft == "deep" else "повержен"
 		over_track.add_child(tile(name, state, ACC if done else (RED if here else DIM), "", ACC if done else (RED if here else PANEL_EDGE)))
 
 	clear(over_tiles)
@@ -647,9 +692,9 @@ func show_over(win: bool, r: Dictionary) -> void:
 	over_tiles.add_child(tile("Проглочено", str(game.stats.eaten), INK, record(r, "eaten")))
 	over_tiles.add_child(tile("Время", "%d:%02d" % [mins, int(r.time) % 60], INK, "голова «%s»" % Data.HEADS[game.head_kind].n))
 	if win:
-		over_tiles.add_child(tile("Бой с боссом", "%.1f с" % game.boss_time, INK, "точных ударов %d из %d" % [game.boss_hits, game.boss_strikes] if not (r.new.has("boss") or r.new.has("pump")) else "новый рекорд"))
+		over_tiles.add_child(tile("Бой с боссом", "%.1f с" % game.boss_time, INK, "точных ударов %d из %d" % [game.boss_hits, game.boss_strikes] if not (r.new.has("boss") or r.new.has("pump")) or game.shaft == "deep" else "новый рекорд"))
 	else:
-		over_tiles.add_child(tile("Добил", {"огонь врагов": "Огонь врагов", "взрыв": "Взрыв", "бур": "Бур комбайна", "броня": "Борт босса", "насос": "Выброс насоса"}.get(r.by, "—"), RED))
+		over_tiles.add_child(tile("Добил", {"огонь врагов": "Огонь врагов", "взрыв": "Взрыв", "бур": "Бур комбайна", "броня": "Борт босса", "насос": "Выброс насоса", "отросток": "Отросток"}.get(r.by, "—"), RED))
 	over_tiles.add_child(tile("Жетоны", "+%d" % game.run_tokens, ACC, "всего %d" % int(game.meta.tokens)))
 
 	over_text.text = "Попробуй пройти другой головой или собрать новую связку." if win else "Совет: " + ADVICE.get(r.by, ADVICE["огонь врагов"])
@@ -678,6 +723,11 @@ func next_goal() -> String:
 		if not game.meta.shards.has(k) and Data.SHARDS[k].cost < cost:
 			cost = Data.SHARDS[k].cost
 			name = "осколок «%s»" % Data.SHARDS[k].n
+	if int(game.meta.act) >= 3:
+		for k in Data.FORMS:
+			if not game.meta.forms.has(k) and game.has_head(Data.FORMS[k].of) and Data.FORMS[k].cost < cost:
+				cost = Data.FORMS[k].cost
+				name = "облик «%s»" % Data.FORMS[k].n
 	if name == "":
 		return "Всё, что есть в этой версии, открыто."
 	var lack: int = cost - int(game.meta.tokens)
@@ -777,7 +827,7 @@ func choice(name: String, names: Array, now: int, done: Callable) -> HBoxContain
 func show_molt(opts: Array, routes: Array) -> void:
 	picked = false
 	skip_ok = false
-	var lines: Array = Story.MOLT["shaft" if game.shaft != "" else "main"]
+	var lines: Array = Story.MOLT["deep" if game.shaft == "deep" else "shaft" if game.shaft != "" else "main"]
 	molt_story.text = lines[clampi(game.layer - 1, 0, lines.size() - 1)]
 	molt_warn.visible = false
 	pick_sel = null
@@ -808,7 +858,7 @@ func render_menu() -> void:
 	for c in [heads_head, heads_box, mods_btn, story_lbl]:
 		c.visible = not novice
 	var act := int(game.meta.act)
-	story_lbl.text = Story.MENU[clampi(act, 1, 3)]
+	story_lbl.text = Story.MENU[clampi(act, 1, 4)]
 	# во втором акте правила уже известны, место занимает выбор ствола
 	if act >= 2:
 		about[0].visible = false
@@ -817,6 +867,7 @@ func render_menu() -> void:
 	shaft_box.visible = shaft_head.visible
 	shaft_head.text = "Ствол: закрыто %d из %d" % [game.meta.closed.size(), Data.SHAFTS.size()]
 	clear(shaft_box)
+	shaft_box.columns = 4 if act >= 3 else 3
 	for k in Data.SHAFTS:
 		var s: Dictionary = Data.SHAFTS[k]
 		var b := pick_button(s.n, s.d, "Закрыт" if game.meta.closed.has(k) else "", INK, game.shaft_choice() == k)
@@ -824,6 +875,13 @@ func render_menu() -> void:
 			game.pick_shaft = k
 			render_menu())
 		shaft_box.add_child(b)
+	if act >= 3:
+		var deep := pick_button(Data.DEEP.n, Data.DEEP.d, "Пройдено" if act >= 4 else "Третий акт", ACC, game.shaft_choice() == "deep")
+		deep.pressed.connect(func():
+			game.pick_shaft = "deep"
+			render_menu())
+		shaft_box.add_child(deep)
+	render_forms(act)
 	start_btn.text = "Начать погружение" if novice else "Начать забег"
 	teach_btn.text = "Я уже умею играть" if novice else "Обучение"
 	set_tokens(int(game.meta.tokens))
@@ -865,6 +923,39 @@ func render_menu() -> void:
 		shards_box.add_child(buy_button(s.n, s.d, own, s.cost, ACC, "", game.meta.shards, k))
 	alloys_head.text = "Сплавы: выплавляются на линьке из двух разных модулей" if act >= 2 else "Сплавы: откроются после победы над Бур-комбайном"
 	mods_btn.text = "Память ядра: %d из %d" % [opened, Data.MODS.size() + Data.SHARDS.size()]
+
+## Облики выбранной головы: обычный и два покупных.
+func render_forms(act: int) -> void:
+	forms_box.visible = act >= 3 and heads_box.visible and game.has_head(game.head_kind)
+	forms_head.visible = forms_box.visible
+	clear(forms_box)
+	if not forms_box.visible:
+		return
+	var head: String = game.head_kind
+	forms_head.text = "Облик: %s" % Data.HEADS[head].n
+	var plain := pick_button("Обычный", "Без особых правил.", "", INK, game.form() == "")
+	plain.pressed.connect(func():
+		game.meta.form.erase(head)
+		game.save_meta()
+		render_menu())
+	forms_box.add_child(plain)
+	for k in Data.FORMS:
+		var f: Dictionary = Data.FORMS[k]
+		if f.of != head:
+			continue
+		var own: bool = game.meta.forms.has(k)
+		var b := pick_button(f.n, f.d, "" if own else price(f.cost), INK, game.form() == k, not own)
+		b.pressed.connect(func():
+			if not game.meta.forms.has(k):
+				if int(game.meta.tokens) < f.cost:
+					return
+				game.meta.tokens = int(game.meta.tokens) - f.cost
+				game.meta.forms[k] = 1
+				game.snd.play("unlock")
+			game.meta.form[head] = k
+			game.save_meta()
+			render_menu())
+		forms_box.add_child(b)
 
 func buy_button(title: String, desc: String, own: bool, cost: int, col: Color, icon: String, into: Dictionary, k: String) -> Button:
 	var b := pick_button(title, desc, "" if own else price(cost), col, false, not own, icon)
@@ -1197,9 +1288,22 @@ func overlay(root: Control, width := 820) -> Array:
 	scroll.add_child(v)
 	# высота карточки подстраивается под окно
 	v.resized.connect(func():
-		var max_h := root.get_viewport_rect().size.y - 80
+		var max_h: float = root.get_viewport_rect().size.y - 80 - scroll.get_meta("foot", 0)
 		scroll.custom_minimum_size.y = minf(v.size.y, max_h))
 	return [dim, v]
+
+## Кнопки остаются на виду, а прокручивается только то, что над ними.
+func pin_row(v: VBoxContainer, row: Control) -> void:
+	var scroll: ScrollContainer = v.get_parent()
+	var card := scroll.get_parent()
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 12)
+	card.remove_child(scroll)
+	card.add_child(stack)
+	stack.add_child(scroll)
+	v.remove_child(row)
+	stack.add_child(row)
+	scroll.set_meta("foot", 60)
 
 func picks_grid() -> GridContainer:
 	var g := GridContainer.new()

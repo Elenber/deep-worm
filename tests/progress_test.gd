@@ -61,6 +61,7 @@ func _process(_dt: float) -> bool:
 		game.victory()
 	check(int(game.meta.act) == 3 and game.meta.closed.size() == 3, "три ствола закрывают второй акт")
 	check(game.ui.over_story.text == Story.WIN.shaft3, "у третьего ствола своя развязка")
+	game.pick_shaft = "sand"
 	game.begin()
 	game.victory()
 	check(game.ui.over_story.text == Story.WIN.again, "повторная победа не открывает ничего лишнего")

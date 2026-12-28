@@ -11,6 +11,7 @@ const META_PATH := "user://deepworm-meta.json"
 
 @onready var ui = $UI
 
+const Sleeper := preload("res://scripts/sleeper.gd")
 const Pump := preload("res://scripts/pump.gd")
 const Art := preload("res://scripts/art.gd")
 
@@ -31,7 +32,7 @@ var sand_active := {}   # колонка -> сколько ещё кадров �
 
 # ---------- состояние ----------
 var meta := {"tokens": 0, "heads": {"drill": 1}, "mods": {"gun": 1, "flak": 1, "rocket": 1, "gen": 1, "armor": 1, "magnet": 1}, "tut": 0,
-	"act": 1, "closed": {}, "frag": 0, "shards": {"ambush": 1, "chill": 1}, "log": [],
+	"act": 1, "closed": {}, "frag": 0, "forms": {}, "form": {}, "shards": {"ambush": 1, "chill": 1}, "log": [],
 	"opts": {"sfx": 0.8, "amb": 0.6, "shake": 1.0, "pop": 1}}
 var texts: Array = []
 var tails: Array = []
@@ -57,6 +58,8 @@ var under_t := 0.0       # сколько червь копит удар под 
 var beams: Array = []    # следы рельсы
 var decoys: Array = []   # стук приманок: {x, y, t}
 var heart_used := false
+var spit := 0            # проглоченные танки в Глотке
+var ghost := false       # полёт после удара Клина
 var hidden_mod := ""     # модуль, который на линьке показан закрытым
 var radio_t := -99.0
 var radio_last := ""
@@ -167,10 +170,25 @@ func shard_offer() -> Array:
 	keys.shuffle()
 	return keys.slice(0, 2)
 
+## Описание текущего ствола; дно — тоже ствол, но в списке трёх его нет.
+func shaft_info() -> Dictionary:
+	return Data.DEEP if shaft == "deep" else Data.SHAFTS.get(shaft, {})
+
 func pump_boss() -> bool:
-	return shaft != "" and Data.SHAFTS[shaft].get("boss", "") == "pump"
+	return shaft_info().get("boss", "") == "pump"
+
+## Последний слой спуска: бой со Спящим, без людей и поверхности.
+func at_bottom() -> bool:
+	return shaft == "deep" and layer >= run_layers
+
+## Облик текущей головы или пустая строка.
+func form() -> String:
+	var k: String = meta.form.get(head_kind, "")
+	return k if meta.forms.has(k) else ""
 
 func boss_name() -> String:
+	if shaft == "deep":
+		return "Отросток Спящего"
 	return "Насос" if pump_boss() else "Бур-комбайн"
 
 ## Какой набор реплик у боя: скважина, стволы с комбайном, Насос.
@@ -178,11 +196,11 @@ func story_id() -> int:
 	return 2 if pump_boss() else int(shaft != "")
 
 func biome_id() -> int:
-	return Data.SHAFTS[shaft].biomes[(layer - 1) % Data.SHAFT_LAYERS] if shaft != "" else (layer - 1) % Data.BIOMES.size()
+	return shaft_info().biomes[(layer - 1) % run_layers] if shaft != "" else (layer - 1) % Data.RUN_LAYERS
 
 ## Одна реплика людей: не чаще раза в 20 секунд, события боя с боссом — вне очереди, но по разу.
 func radio(ev: String) -> void:
-	if tutor.on or int(meta.opts.pop) == 0:
+	if tutor.on or at_bottom() or int(meta.opts.pop) == 0:
 		return
 	var solo := ev == "boss" or ev == "drill"
 	if (solo and said.has(ev)) or (not solo and now - radio_t < 20.0):
@@ -221,7 +239,7 @@ func gen_world(ore_boost: bool) -> void:
 	biome = Data.BIOMES[biome_id()]
 	var ore_t := 0.66 if ore_boost else 0.73
 	for x in GW:
-		surf[x] = floori(58 + Data.fbm(x / 60.0, 0, seed_v) * 40 - 20)
+		surf[x] = floori(58 + Data.fbm(x / 60.0, 0, seed_v) * 40 - 20) if not at_bottom() else 6
 	# строки независимы: считаем их на всех ядрах, иначе перед слоем заметная пауза
 	var rows: Array = []
 	rows.resize(GH)
@@ -376,15 +394,16 @@ func smelt(k: String, i: int, j: int) -> bool:
 
 func new_worm() -> Dictionary:
 	var h: Dictionary = Data.HEADS[head_kind]
+	var hp: float = h.hp - (25.0 if form() == "echo" else 0.0)
 	var segs: Array = []
 	for t in ["gun", "gun", "gen", "gun", "armor"]:
 		segs.append(mk_seg(t))
 	return {"x": WW / 2.0, "y": 0.0, "a": -PI / 2, "vx": 0.0, "vy": 0.0, "air": false,
-		"hp": float(h.hp), "max": float(h.hp), "heat": 0.0, "oh": false, "ore": 0.0, "need": 18.0,
+		"hp": hp, "max": hp, "heat": 0.0, "oh": false, "ore": 0.0, "need": 18.0,
 		"trail": [], "segs": segs}
 
 func hb(e: Dictionary) -> Array:
-	return Data.HITBOX[e.k]
+	return Data.HITBOX.digger if e.has("deep") else Data.HITBOX[e.k]
 
 func mk_enemy(k: String, x: float, y: float, hp: float, extra := {}) -> Dictionary:
 	var e := {"k": k, "x": x, "y": y, "hp": hp, "max": hp, "cd": 0.0, "hit": 0.0, "eaten": false}
@@ -398,7 +417,7 @@ func start_layer() -> void:
 	under_t = 0.0
 	var w := worm
 	w.x = WW / 2.0
-	w.y = surface_at(WW / 2.0) + 140
+	w.y = surface_at(WW / 2.0) + 140 if not at_bottom() else WH * 0.5
 	w.a = -PI / 2
 	w.air = false
 	w.vx = 0.0
@@ -423,17 +442,19 @@ func start_layer() -> void:
 		var e := mk_enemy("base", place.call(), 0, hp, {"cd": 3.0, "spawn": 4.0, "elite": elite})
 		carve_base(e)
 		enemies.append(e)
-	if boss_l:
+	if at_bottom():
+		enemies.append(Sleeper.make(self, 1500.0))
+	elif boss_l:
 		var x := WW / 2.0 + 600
 		var hp := 900.0 + layer * 150
 		enemies.append(Pump.make(self, x, hp) if pump_boss() else mk_enemy("boss", x, surface_at(x), hp, {"dir": -1.0, "st": "move", "t": Data.BOSS_FIRST_MOVE, "cd": 2.0, "spawn": 6.0, "open": false, "ramT": 0.0, "fall": 0.0, "pump": false}))
-	for i in (0 if tut_l else 2 + layer):
+	for i in (0 if tut_l or at_bottom() else 2 + layer):
 		enemies.append(mk_tank(place.call()))
-	if not tut_l:
+	if not tut_l and not at_bottom():
 		for i in 1 + layer / 2:
 			var x: float = place.call()
 			enemies.append(mk_enemy("sensor", x, surface_at(x), 20))
-	if layer >= 2:
+	if layer >= 2 and not at_bottom():
 		for i in layer / 2:
 			var x: float = place.call()
 			enemies.append(mk_enemy("bunker", x, surface_at(x), 60.0 + layer * 10, {"cd": 3.0}))
@@ -446,12 +467,14 @@ func start_layer() -> void:
 		enemies.append(mk_enemy("chest", x, y, 1))
 		carve(x, y, 4, false)
 	tutor.stop()
-	var place_name: String = Data.SHAFTS[shaft].n if shaft != "" else "цель: Бур-комбайн"
+	var place_name: String = shaft_info().n if shaft != "" else "цель: Бур-комбайн"
 	var known: bool = meta.get("seen", {}).has("pump_work" if pump_boss() else "boss_move")
 	var how := "Перегрызи три трубы под землёй, потом бей снизу" if pump_boss() else "Дождись, пока он застрянет, и бей в днище снизу"
 	ui.set_layer_text("обучение" if tut_l else "%d/%d · %s" % [layer, run_layers, place_name])
 	if tut_l:
 		tutor.start()
+	elif at_bottom():
+		ui.flash(Story.DEEP_START, 4.0)
 	elif boss_l:
 		ui.flash(boss_name() + "! " + (how if known else ""), 3.5)
 		radio("boss")
@@ -681,6 +704,8 @@ func hit_seg(i: int, d: float) -> void:
 			ui.note("Сегмент потерян", RED_NOTE)
 
 func hit_head(d: float, by := "огонь врагов") -> void:
+	if ghost and by == "огонь врагов":
+		return
 	worm.hp -= d
 	if tutor.on:
 		worm.hp = maxf(worm.hp, 25.0)
@@ -821,9 +846,11 @@ func update(dt: float) -> void:
 	run_time += dt
 	if use_boost and not was_boost:
 		snd.play("dash")
+		if spit > 0:
+			spit_out()
 	was_boost = use_boost
 	if use_boost:
-		w.heat += 30 * dt
+		w.heat += 30 * dt * ((2.0 if w.air else 0.0) if form() == "auger" else 1.0)
 	# под землёй, в том числе в своей норе, червь быстро остывает; рывок остывать мешает
 	var chill := 6.0 if w.air or use_boost else (19.0 if shaft == "ash" else 38.0)
 	w.heat -= chill * cool * dt
@@ -884,6 +911,7 @@ func update(dt: float) -> void:
 		w.a = na
 		if in_solid:
 			w.air = false
+			ghost = false
 			shake = maxf(shake, 5)
 			snd.play("dirt", 200.0, 0.8)
 			burst(w.x, w.y, 16, dirt_color(), 220, 0.6)
@@ -895,6 +923,8 @@ func update(dt: float) -> void:
 		w.x = 20.0; w.vx = absf(w.vx); w.a = 0.0
 	if w.x > WW - 20:
 		w.x = WW - 20.0; w.vx = -absf(w.vx); w.a = PI
+	if at_bottom() and w.y < 60:
+		w.y = 60.0; w.vy = absf(w.vy); w.a = PI / 2; w.air = false
 	if w.y > WH - 30:
 		w.y = WH - 30.0; w.vy = -absf(w.vy); w.a = -PI / 2
 	# сегменты по следу
@@ -1228,21 +1258,25 @@ func update(dt: float) -> void:
 				if Vector2(w.x - e.x, w.y - e.y).length() < 30:
 					e.hp = 0.0
 					e.eaten = true
-	if layer >= 2 and randf() < dt * (0.08 + layer * 0.03) and enemies.filter(func(e): return e.k == "drone").size() < 2 + layer:
+	if layer >= 2 and not at_bottom() and randf() < dt * (0.08 + layer * 0.03) and enemies.filter(func(e): return e.k == "drone").size() < 2 + layer:
 		enemies.append(mk_drone())
 	for i in range(enemies.size() - 1, -1, -1):
 		var e: Dictionary = enemies[i]
 		if e.hp > 0:
 			continue
 		if e.eaten:
-			w.hp = minf(w.max, w.hp + H.heal)
+			var heal: int = H.heal * (2 if form() == "hunger" else 1)
+			w.hp = minf(w.max, w.hp + heal)
+			if form() == "throat" and e.k == "tank" and spit < 3:
+				spit += 1
+				ui.note("Танк в глотке: рывок выплюнет")
 			w.ore += 3
 			stats.eaten += 1
 			if has_shard("chill"):
 				w.heat = maxf(0.0, w.heat - 25.0)
 			burst(e.x, e.y, 14, Color("#ed629f"), 200, 0.5)
 			snd.play("eat")
-			say(w.x, w.y - 44, "+%d", false, Color("#a6ed91"), w, H.heal)
+			say(w.x, w.y - 44, "+%d", false, Color("#a6ed91"), w, heal)
 		if e.k == "base":
 			explode(e.x, e.y - 10, 70, 0, true)
 			snd.play("bigboom", far(e.x, e.y) * 0.5)
@@ -1261,8 +1295,8 @@ func update(dt: float) -> void:
 			snd.play("bigboom")
 			shake = 30
 			won = true
-			ui.flash(boss_name() + " уничтожен!")
-			add_tokens(4)
+			ui.flash(Story.DEEP_END if e.has("deep") else boss_name() + " уничтожен!", 3.0)
+			add_tokens(6 if e.has("deep") else 4)
 		elif e.k != "chest":
 			burst(e.x, e.y, 12, Color("#ffb347"), 200, 0.5)
 		enemies.erase(e)
@@ -1376,7 +1410,7 @@ func update(dt: float) -> void:
 	cam.x += (w.x - vs.x / 2 - cam.x) * ck
 	cam.y += (w.y - vs.y / 2 - cam.y) * ck
 	cam.x = clampf(cam.x, 0, maxf(0, WW - vs.x))
-	cam.y = clampf(cam.y, -300, maxf(-300, WH - vs.y))
+	cam.y = clampf(cam.y, 0.0 if at_bottom() else -300.0, maxf(-300, WH - vs.y))
 	shake = maxf(0.0, shake - 30 * dt)
 	tutor.update(dt)
 	if shaft != "":
@@ -1387,7 +1421,10 @@ func update(dt: float) -> void:
 		if e.k == "boss":
 			boss_time += dt
 			var hint := ""
-			if e.pump:
+			if e.has("deep"):
+				tutor.hint("deep_stuck" if e.open else ("deep_aim" if e.st == "drill" else "deep_creep"))
+				hint = "— застрял, перекуси шею" if e.open else ("— бросок! Уйди с пунктира" if e.st == "drill" else "— замани его в валун")
+			elif e.pump:
 				var left_p := Pump.alive(e)
 				tutor.hint("pump_open" if e.open else ("pump_blow" if e.st == "drill" else "pump_work"))
 				hint = "— трубы пусты! Бей в ядро снизу: %d с" % ceili(e.t) if e.open else "— целых труб: %d, перегрызи под землёй" % left_p
@@ -1405,7 +1442,7 @@ func update(dt: float) -> void:
 	if left == 0 and running and not tutor.on:
 		clear_t += dt
 		if won:
-			if clear_t > 1.6:
+			if clear_t > (3.0 if at_bottom() else 1.6):
 				victory()
 			return
 		if clear_t > 0.1 and clear_t - dt <= 0.1:
@@ -1455,6 +1492,14 @@ func fire_rail(from: Vector2, a: float, dmg: float) -> void:
 		if at.distance_to(Geometry2D.get_closest_point_to_segment(at, from, to)) < hb(e)[1] + 6:
 			dmg_enemy(e, dmg)
 
+## Глотка: танк летит из пасти вперёд и взрывается о первого врага.
+func spit_out() -> void:
+	spit -= 1
+	var v := Vector2.from_angle(worm.a) * 620
+	bullets.append(mk_bullet(worm.x + v.x * 0.05, worm.y + v.y * 0.05, v.x, v.y, true, 70, 1.6, {"rk": true}))
+	burst(worm.x, worm.y, 12, Color("#ff9f43"), 240, 0.4)
+	snd.play("flak")
+
 func split_rocket(b: Dictionary) -> void:
 	b.l = 0.0
 	var foes := enemies.filter(func(e): return e.k != "chest" and Vector2(e.x - b.x, e.y - b.y).length() < 500)
@@ -1473,6 +1518,9 @@ func mk_bullet(x: float, y: float, vx: float, vy: float, friendly: bool, d: floa
 
 func boss_update(e: Dictionary, dt: float) -> void:
 	var w := worm
+	if e.has("deep"):
+		Sleeper.update(self, e, dt)
+		return
 	if not e.pump:
 		e.t -= dt
 	if e.pump:
@@ -1553,7 +1601,7 @@ func belly_strike(prev_y: float, boosted: bool) -> void:
 	if w.vy > -100:
 		return
 	for e in enemies:
-		if e.k != "boss" or e.hp <= 0:
+		if e.k != "boss" or e.hp <= 0 or e.has("deep"):
 			continue
 		var line: float = e.y + 25
 		var dx := absf(w.x - e.x)
@@ -1597,6 +1645,14 @@ func breach_strike(boosted: bool) -> void:
 func strike_fx(e: Dictionary, dmg: int, boosted: bool) -> void:
 	shake = 20
 	worm.vy -= 220
+	if form() == "wedge":
+		worm.vy -= 260
+		ghost = true
+	elif form() == "hammer":
+		rings.append({"x": e.x, "y": e.y, "l": 1.0, "r": 260.0})
+		for q in enemies.duplicate():
+			if not is_same(q, e) and q.k != "chest" and Vector2(q.x - e.x, q.y - e.y).length() < 260:
+				dmg_enemy(q, 90)
 	burst(e.x, e.y - 10, 40, Color("#ed629f"), 340, 0.9)
 	burst(e.x, e.y, 30, dirt_color(), 300, 0.8)
 	snd.play("breach", 0.0, 0.85 if boosted else 1.0)
@@ -1720,6 +1776,12 @@ func _draw() -> void:
 			draw_arc(Vector2(s.x, s.y), 22, 0, TAU, 24, Color(0.56, 0.91, 1, 0.5), 2)
 	draw_head(w, base_xf)
 	draw_set_transform_matrix(base_xf)
+	if ghost:
+		draw_arc(Vector2(w.x, w.y), 26, 0, TAU, 24, Color(0.56, 0.91, 1, 0.8), 3)
+	if form() == "echo" and not w.air:
+		for e in enemies:
+			if e.k == "base" and absf(e.x - w.x) < 500:
+				draw_dashed_line(Vector2(e.x, e.y + 30), Vector2(e.x, e.y + 330), Color(0.65, 0.93, 0.57, 0.6), 3, 10)
 	if w.heat > 60:
 		draw_circle(Vector2(w.x, w.y), 24, Color(0.93, 0.38, 0.62, (w.heat - 60) / 80.0))
 	for b in bullets:
@@ -1750,11 +1812,12 @@ func _draw() -> void:
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 	# метки за краем экрана
 	var sonar := false
+	var echo := form() == "echo"
 	for s in w.segs:
 		if s.t == "sonar" or s.t == "depth":
 			sonar = true
 	for e in enemies:
-		if not (e.k == "base" or e.k == "boss" or (sonar and (e.k == "chest" or e.k == "digger"))):
+		if not (e.k == "base" or e.k == "boss" or echo or (sonar and (e.k == "chest" or e.k == "digger"))):
 			continue
 		var x: float = e.x - cam.x
 		var y: float = e.y - cam.y
@@ -1801,7 +1864,7 @@ func draw_backdrop(W: float, H: float) -> bool:
 	while i * size.x - cam.x * 0.25 < W:
 		var x := i * size.x - cam.x * 0.25
 		# отрицательная ширина отражает картинку на том же месте
-		bg.draw_texture_rect(t, Rect2(x, y, -size.x if posmod(i, 2) == 1 else size.x, size.y), false, biome.sky[0].lerp(Color.WHITE, 0.6))
+		bg.draw_texture_rect(t, Rect2(x, y, -size.x if posmod(i, 2) == 1 else size.x, size.y), false, biome.sky[0].lerp(Color.WHITE, biome.get("dim", 0.6)))
 		i += 1
 	return true
 
@@ -1902,6 +1965,9 @@ func draw_enemy(e: Dictionary, w: Dictionary) -> void:
 				draw_rect(Rect2(e.x - 10, e.y - 8, 20, 16), Color("#a6ed91"))
 				draw_rect(Rect2(e.x - 10, e.y - 8, 20, 16), Color("#5a3a10"), false, 2)
 		"boss":
+			if e.has("deep"):
+				Sleeper.draw(self, e, fl)
+				return
 			if e.pump:
 				Pump.draw(self, e, tint, fl)
 				if e.open:
@@ -2014,10 +2080,12 @@ func begin(first_shard := "") -> void:
 	layer = 1
 	# стволы открывает второй акт; обучение всегда идёт в скважине
 	shaft = shaft_choice() if int(meta.act) >= 2 and meta.tut else ""
-	run_layers = Data.SHAFT_LAYERS if shaft != "" else Data.RUN_LAYERS
+	run_layers = Data.DEEP_LAYERS if shaft == "deep" else Data.SHAFT_LAYERS if shaft != "" else Data.RUN_LAYERS
 	shards = [first_shard] if first_shard != "" else []
 	shard_due = false
 	heart_used = false
+	spit = 0
+	ghost = false
 	paused = false
 	route = "ore"
 	run_tokens = 0
@@ -2031,14 +2099,14 @@ func begin(first_shard := "") -> void:
 	ui.hide_overlays()
 	running = true
 
-## Выбранный в меню ствол, а без выбора — первый незакрытый.
+## Выбранный в меню ствол, а без выбора — первый незакрытый; когда закрыты все, ведёт на дно.
 func shaft_choice() -> String:
-	if Data.SHAFTS.has(pick_shaft):
+	if Data.SHAFTS.has(pick_shaft) or (pick_shaft == "deep" and int(meta.act) >= 3):
 		return pick_shaft
 	for k in Data.SHAFTS:
 		if not meta.closed.has(k):
 			return k
-	return Data.SHAFTS.keys()[0]
+	return "deep" if int(meta.act) >= 3 else Data.SHAFTS.keys()[0]
 
 func open_molt() -> void:
 	running = false
@@ -2048,7 +2116,8 @@ func open_molt() -> void:
 	hidden_mod = opts[3] if opts.size() > 3 else ""
 	if tutor.molt:
 		opts = ["gen", "rocket", "armor"]  # на первой линьке связка с пушками видна сразу
-	worm.hp = minf(worm.max, worm.hp + 30)
+	if form() != "hunger":
+		worm.hp = minf(worm.max, worm.hp + 30)
 	for s in worm.segs:
 		s.hp = s.max
 		if s.t == "saver":
@@ -2058,7 +2127,9 @@ func open_molt() -> void:
 	welds_left = Data.WELDS_PER_MOLT
 	var next_boss := layer + 1 >= run_layers
 	var rs: Array = []
-	if next_boss:
+	if next_boss and shaft == "deep":
+		rs = [["boss", "На самое дно", "Последний слой: ни машин, ни поверхности. Заманивай отростки в валуны и перекусывай."]]
+	elif next_boss:
 		rs = [["boss", "К боссу", "Финал забега: Насос. Перегрызи три трубы под землёй, потом бей в днище снизу." if pump_boss() else "Финал забега. Когда бур застрянет, бей в открытое днище снизу."]]
 	else:
 		var rk: Array = Data.ROUTES.keys()
@@ -2086,7 +2157,10 @@ func victory() -> void:
 	var r := run_result(true)
 	r.merge(progress())
 	save_meta()
-	ui.show_over(true, r)
+	if r.get("finale", false):
+		ui.show_finale(func(): ui.show_over(true, r))
+	else:
+		ui.show_over(true, r)
 
 func game_over() -> void:
 	if not running or won:
@@ -2108,6 +2182,11 @@ func progress() -> Dictionary:
 			return {"story": Story.WIN.again, "news": ""}
 		meta.act = 2
 		return {"story": Story.WIN.act1, "news": "Открыт второй акт: три ствола со своими правилами и сплавы модулей."}
+	if shaft == "deep":
+		if int(meta.act) >= 4:
+			return {"story": Story.WIN.deep, "news": ""}
+		meta.act = 4
+		return {"story": Story.WIN.deep, "news": "История пройдена. Стволы и дно остаются открытыми.", "finale": true}
 	if meta.closed.has(shaft):
 		return {"story": Story.WIN.again, "news": ""}
 	meta.closed[shaft] = 1
@@ -2116,7 +2195,7 @@ func progress() -> Dictionary:
 	if n < Data.SHAFTS.size():
 		return {"story": Story.WIN["shaft%d" % n], "news": "Закрыто стволов: %d из %d." % [n, Data.SHAFTS.size()]}
 	meta.act = 3
-	return {"story": Story.WIN.shaft3, "news": "Все стволы закрыты. Спуск на дно появится в следующей версии игры."}
+	return {"story": Story.WIN.shaft3, "news": "Открыт третий акт: спуск на дно и облики голов."}
 
 ## Итоги забега и рекорды: "new" перечисляет побитые.
 func run_result(win: bool) -> Dictionary:
@@ -2127,13 +2206,13 @@ func run_result(win: bool) -> Dictionary:
 		if done[k] > int(best.get(k, 0)):
 			best[k] = done[k]
 			fresh.append(k)
-	var key := "pump" if pump_boss() else "boss"
+	var key := "deep" if shaft == "deep" else "pump" if pump_boss() else "boss"
 	if win and (not best.has(key) or boss_time < best[key]):
 		best[key] = snappedf(boss_time, 0.1)
 		fresh.append("boss")
 	meta["best"] = best
 	# журнал забегов: по нему сверяем расчётную длину игры с настоящей
-	meta.log.append({"act": meta.act, "shaft": shaft, "layer": layer, "win": win, "sec": int(run_time), "tokens": run_tokens, "head": head_kind})
+	meta.log.append({"act": meta.act, "shaft": shaft, "layer": layer, "win": win, "sec": int(run_time), "tokens": run_tokens, "head": head_kind, "form": form()})
 	meta.log = meta.log.slice(-100)
 	save_meta()
 	return {"new": fresh, "best": best, "time": run_time, "by": hurt_by}
