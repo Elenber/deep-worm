@@ -18,7 +18,7 @@ func run() -> void:
 	await process_frame
 	game.set_process(false)
 	var args := OS.get_cmdline_user_args()
-	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "set": {"sfx": 0.0, "amb": 0.0}}
+	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "set": {"sfx": 0.0, "amb": 0.0, "test": 1.0}}
 	game.apply_opts()
 	var from := int(args[1]) if args.size() > 1 else 0
 	for n in int(args[0]) if args.size() > 0 else 1:
@@ -41,6 +41,8 @@ func run() -> void:
 			if steps % 12 == 1:
 				goal = pick()
 			think(goal, steps)
+			if game.lesson.on and game.lesson.key() == "dash":
+				game.boost_override = steps % 8 < 4
 			var a := Time.get_ticks_usec()
 			game.step(1.0 / 60.0)
 			worst = maxi(worst, Time.get_ticks_usec() - a)
@@ -83,6 +85,8 @@ func pick():
 				bells = {"x": b2.x, "list": [{"y": b2.y + 12}]}
 		if not bells.is_empty():
 			return bells
+	if game.lesson.key() == "mob" and not game.foes.is_empty():
+		return {"x": game.foes[0].p.x, "list": [{"y": game.foes[0].p.y}]}
 	for c in game.city.cols:
 		if c.list.is_empty():
 			continue

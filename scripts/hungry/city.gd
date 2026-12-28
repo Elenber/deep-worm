@@ -14,6 +14,8 @@ var total := 0.0         # весь корм города
 var gone := 0.0          # сколько уже разрушено
 var houses := 0           # сколько домов построено; номер дома — в столбике
 var crumble: Array = []  # рассыпаются от звона: {h, t}
+var tall := {}           # номер дома: сколько в нём было этажей
+var lost := {}           # и сколько уже нет
 var palace := 0          # этажей во дворце на старте
 var buried := 0          # этажей съедено из-под песка, для подсказки
 
@@ -28,6 +30,8 @@ func build() -> void:
 	houses = 0
 	crumble = []
 	palace = 0
+	tall = {}
+	lost = {}
 	var x := 260.0
 	for q in g.map.quarters:
 		var end: float = x + q[1]
@@ -61,10 +65,12 @@ func add_col(x: float, kind: int, high: int) -> void:
 	var ground: float = g.top_at(x)
 	var list: Array = []
 	var info: Dictionary = Tune.BLOCKS[kind]
+	var hp: float = info.hp * g.map.hp * (g.map.get("big", 1.0) if kind in [2, 3] else 1.0)
 	for i in high:
-		list.append({"y": ground - i * BH, "vy": 0.0, "hp": info.hp * g.map.hp, "max": info.hp * g.map.hp, "k": kind, "t": 0.0, "acid": 0.0, "win": randi() % 4, "bell": false, "armor": g.map.has("armor") and high >= 4 and i < ceili(high * 0.5)})
+		list.append({"y": ground - i * BH, "vy": 0.0, "hp": hp, "max": hp, "k": kind, "t": 0.0, "acid": 0.0, "win": randi() % 4, "bell": false, "armor": g.map.has("armor") and high >= 4 and i < ceili(high * 0.5)})
 		palace += 1 if kind == 5 else 0
 		total += info.food
+	tall[houses] = tall.get(houses, 0) + high
 	cols.append({"x": x, "ground": ground, "still": false, "list": list, "house": houses, "was": kind})
 
 ## Звенящий этаж: в верхней половине дома, сам хрупкий.
@@ -216,6 +222,11 @@ func drop(c: Dictionary, i: int, part: float) -> void:
 	c.list.remove_at(i)
 	c.still = false
 	gone += Tune.BLOCKS[b.k].food
+	lost[c.house] = lost.get(c.house, 0) + 1
+	# подгрызенный дом не стоит: остаток рушится сам
+	if g.map.has("brittle") and lost[c.house] == ceili(tall[c.house] * g.map.brittle) and tall[c.house] > lost[c.house]:
+		crumble.append({"h": c.house, "t": 0.15})
+		g.toppled(Vector2(c.x, b.y - BH / 2), tall[c.house])
 	if b.bell:
 		crumble.append({"h": c.house, "t": 0.12})
 		g.rang(Vector2(c.x, b.y - BH / 2))

@@ -38,12 +38,86 @@ func run() -> void:
 	game.hud.menu.open_main()
 	check(not game.hud.menu.play.visible, "без сохранения предлагается только новая игра")
 	game.hud.menu.ask_new()
-	check(game.hud.den.visible and not game.hud.menu.visible, "новая игра без лишнего вопроса")
+	check(game.hud.menu.sure.visible and not game.hud.menu.warn.visible, "новая игра предлагает плейтест, без пугалок о сбросе")
+	game.hud.menu.start_new(true)
+	check(game.hud.den.visible and not game.hud.menu.visible and game.opt("test") == 1, "плейтест включён")
 	check(game.hud.how.visible and not game.hud.den_box.visible, "новичок видит правила, а не магазин")
 	game.aim_override = Vector2(3000, 900)
 	game.boost_override = false
 	fresh()
 	check(game.running and game.hud.run.visible and not game.hud.den.visible, "заход начался")
+
+	# запись плейтеста
+	check(game.rec.on(), "заход пишется")
+	var path: String = game.rec.file.get_path()
+	steps(330)
+	game.wound(3.0, game.pos, "проверка")
+	game.ask(); game.take(0)
+	game.finish()
+	var rows: Array = []
+	for l in FileAccess.get_file_as_string(path).strip_edges().split("\n"):
+		rows.append(JSON.parse_string(l))
+	var kinds: Array = rows.map(func(q): return q.e)
+	check(not game.rec.on() and kinds[0] == "start" and kinds[-1] == "end" and kinds.has("tick") and kinds.has("pick") and rows[-1].how == "stop", "в записи начало, снимки, выбор и конец")
+	check(rows.any(func(q): return q.e == "tick" and q.hurt.has("проверка")), "урон записан")
+	DirAccess.remove_absolute(path)
+	fresh()
+	path = game.rec.file.get_path()
+	var key := InputEventKey.new()
+	key.physical_keycode = KEY_B
+	key.pressed = true
+	game._unhandled_key_input(key)
+	game.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	var tail: String = FileAccess.get_file_as_string(path)
+	check(tail.contains("\"mark\"") and tail.contains("\"closed\""), "отметка «скучно» и закрытие игры записаны")
+	DirAccess.remove_absolute(path)
+	game.set_opt("test", 0)
+	fresh()
+	check(not game.rec.on(), "без плейтеста ничего не пишется")
+	game.save.runs = 1
+
+	# деревни: пять уроков и переход на Окраину
+	game.save.wins = {}
+	game.hunt()
+	check(game.town == Tune.VILLAGE and game.lesson.key() == "dive" and game.level == 1, "новичок начинает с деревень")
+	for i in 3:
+		game.clock += 2.0
+		game.lesson.did("dive")
+	for i in 3: game.lesson.did("dash")
+	check(game.lesson.key() == "level", "уроки закрываются действием")
+	game.gain(game.need())
+	game.ask(); game.take(0)
+	steps(1)
+	check(game.lesson.key() == "mob", "урок про способность закрыт выбором")
+	steps(1)
+	check(game.foes.size() == 6, "пришли люди с вилами")
+	game.hp = 1; game.wound(50, game.pos, "вилы"); steps(1)
+	check(game.running and game.hp >= 20, "в деревнях не умирают")
+	for k in 2:
+		for f in game.foes.duplicate(): game.hurt(f, 99)
+		steps(1)
+	check(game.lesson.key() == "rest", "последний урок")
+	game.city.gone = game.city.total
+	var lvl: int = game.level
+	for i in 200: steps(1)
+	check(game.town == 0 and game.running and game.level >= lvl and not game.lesson.on, "после деревень Окраина, уровень остался")
+	game.finish()
+	game.hunt()
+	check(game.town == 0, "второй раз деревни не показывают")
+
+	# подгрызенный дом рушится
+	fresh()
+	var big: Dictionary = game.city.cols.filter(func(q): return q.was == 3)[0]
+	var home: Array = game.city.cols.filter(func(q): return q.house == big.house)
+	var cut: int = ceili(game.city.tall[big.house] * Tune.CITIES[0].brittle)
+	for q in home:
+		while cut > 0 and not q.list.is_empty():
+			game.city.drop(q, 0, 0.0)
+			cut -= 1
+	for i in 400: game.city.step(1.0 / 60.0)
+	check(home.all(func(q): return q.list.is_empty()), "подгрызенная высотка рухнула целиком")
+	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "set": {"sfx": 0.0, "amb": 0.0}}
+	fresh()
 
 	# разгон под землёй не ограничен
 	game.boost_override = true

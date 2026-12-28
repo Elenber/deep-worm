@@ -20,7 +20,7 @@ func reset() -> void:
 	next_t = g.clock + randf_range(16, 22)
 
 func step(dt: float) -> void:
-	if cur.is_empty() and g.clock >= next_t:
+	if cur.is_empty() and g.clock >= next_t and not g.map.events.is_empty():
 		start(g.map.events.pick_random())
 	for i in range(cars.size() - 1, -1, -1):
 		var c: Dictionary = cars[i]

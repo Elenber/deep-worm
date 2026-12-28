@@ -27,6 +27,7 @@ var port: Button
 var choice: Control
 var choice_row: HBoxContainer
 var choice_title: Label
+var skip: Button
 var reroll: Button
 var choice_t := 0.0
 var go: Button
@@ -86,7 +87,7 @@ func setup(game) -> void:
 	col.add_child(row)
 	go = button("На охоту", 26, true)
 	go.custom_minimum_size = Vector2(300, 60)
-	go.pressed.connect(func(): g.begin())
+	go.pressed.connect(func(): g.hunt())
 	row.add_child(go)
 	port = button("Сразу во второй город", 17)
 	port.pressed.connect(func(): g.begin(-1))
@@ -132,8 +133,17 @@ func setup(game) -> void:
 	var again := button("Начать заход заново", 18)
 	again.pressed.connect(func():
 		g.finish()
-		g.begin(g.town_from))
+		if g.town_from == Tune.VILLAGE:
+			g.hunt()
+		else:
+			g.begin(g.town_from))
 	pc.add_child(again)
+	skip = button("Пропустить деревни", 18)
+	skip.pressed.connect(func():
+		g.paused = false
+		show_pause(false)
+		g.skip_village())
+	pc.add_child(skip)
 	var set_b := button("Настройки", 18)
 	set_b.pressed.connect(func(): menu.open_opts(true))
 	pc.add_child(set_b)
@@ -354,7 +364,7 @@ func show_den() -> void:
 ## Какие города уже съедены.
 func towns() -> String:
 	var bits: Array = []
-	for i in Tune.CITIES.size():
+	for i in Tune.VILLAGE:
 		if int(g.save.wins.get(str(i), 0)) > 0:
 			bits.append(Tune.CITIES[i].n)
 	return "Съедено: " + ", ".join(bits) if not bits.is_empty() else "Окраина: лучший заход %d%%" % roundi(g.best(0) * 100)
@@ -370,6 +380,7 @@ func show_run() -> void:
 
 func show_pause(on: bool) -> void:
 	pause.visible = on
+	skip.visible = g.lesson.on
 
 func flash(t: String, col := ACC) -> void:
 	msg.text = t
@@ -387,7 +398,9 @@ func tick(dt: float) -> void:
 	if not run.visible:
 		return
 	tip.text = ""
-	if g.form.tip_t > 0:
+	if g.lesson.on:
+		tip.text = g.lesson.text() if g.moving <= 0 else ""
+	elif g.form.tip_t > 0:
 		tip.text = g.form.info(g.form.path if g.form.path != "" else g.form.kind).tip
 	elif int(g.save.runs) <= 2:
 		if g.clock < 7:
@@ -430,8 +443,12 @@ func draw_bar() -> void:
 		arrow(at)
 	draw_map(W)
 	put(g.goal_text(), 24, 38, x - 36, 16, INK, HORIZONTAL_ALIGNMENT_LEFT)
-	draw_anger()
+	if not g.lesson.on:
+		draw_anger()
 	draw_perks()
+	if g.rec.on():
+		bar.draw_circle(Vector2(30, bar.size.y - 24), 5, RED)
+		put("запись плейтеста · B — скучно", 42, bar.size.y - 18, 330, 15, DIM, HORIZONTAL_ALIGNMENT_LEFT)
 	put("%d:%02d" % [int(g.clock) / 60, int(g.clock) % 60], W - 284, 40, 260, 24, ACC, HORIZONTAL_ALIGNMENT_RIGHT)
 	if g.combo >= 5:
 		put("×%d" % g.combo, W - 284, 72, 260, 26, Color("#ffd58a"), HORIZONTAL_ALIGNMENT_RIGHT)
@@ -490,7 +507,7 @@ func draw_map(W: float) -> void:
 	var wd := minf(620, W * 0.5)
 	var x := (W - wd) / 2
 	var y: float = bar.size.y - 16
-	var k: float = wd / g.WW
+	var k: float = wd / g.right()
 	bar.draw_rect(Rect2(x - 6, y - 32, wd + 12, 40), Color(BG, 0.75))
 	for c in g.city.cols:
 		if not c.list.is_empty():

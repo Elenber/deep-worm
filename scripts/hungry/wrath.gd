@@ -30,12 +30,14 @@ func hard() -> float:
 
 ## Во сколько раз крепче дома.
 func wall() -> float:
-	return 1.0 + anger * Tune.ANGER_WALL
+	return 1.0 + anger * Tune.ANGER_WALL * g.map.get("wall", 1.0)
 
 func tough() -> float:
 	return 1.0 + anger * Tune.ANGER_HP
 
 func step(dt: float) -> void:
+	if g.map.has("calm"):
+		return
 	anger = base + g.city.share() * Tune.ANGER_CITY + g.town_time / Tune.ANGER_TIME + maxf(0.0, g.clock - Tune.ANGER_LATE) / Tune.ANGER_LATE_TIME
 	if int(anger) > star:
 		star = int(anger)

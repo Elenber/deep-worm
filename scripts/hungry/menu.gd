@@ -13,6 +13,9 @@ var sfx: HSlider
 var amb: HSlider
 var shake: Button
 var wide: Button
+var warn: Label
+var test: Button
+var folder: Button
 var from_pause := false
 
 func setup(game, h) -> void:
@@ -43,16 +46,21 @@ func setup(game, h) -> void:
 	amb = slider(col, "Фон: земля и ветер", "amb")
 	shake = toggle(col, "Тряска экрана", "shake")
 	wide = toggle(col, "Полный экран (F11)", "full")
+	test = toggle(col, "Плейтест: запись заходов", "test")
+	folder = add(col, "Открыть папку записей", 17, false, func(): g.rec.folder())
 	col.add_child(gap(6))
 	add(col, "Готово", 22, true, back)
 
 	sure = page(0.88)
 	col = column(sure)
-	col.add_child(hud.text("Начать новую игру?", 40, hud.INK))
-	col.add_child(hud.text("Корм, покупки логова, рекорды и открытый порт сбросятся.\nНастройки останутся.", 19, hud.DIM))
+	col.add_child(hud.text("Новая игра", 40, hud.INK))
+	warn = hud.text("Корм, покупки логова, рекорды и открытые города сбросятся.\nНастройки останутся.", 19, hud.RED)
+	col.add_child(warn)
+	col.add_child(hud.text("В режиме плейтеста игра записывает, как идёт заход: темп, урон, выбор способностей.\nЗапись остаётся на этом компьютере. Стало скучно — нажми B, момент отметится.", 19, hud.DIM))
 	col.add_child(gap(6))
-	add(col, "Начать заново", 22, false, start_new)
-	add(col, "Не надо", 22, true, back)
+	add(col, "Плейтест", 24, true, func(): start_new(true))
+	add(col, "Обычная игра", 20, false, func(): start_new(false))
+	add(col, "Назад", 20, false, back)
 
 func page(dark: float) -> Control:
 	var p: ColorRect = hud.full(ColorRect.new())
@@ -142,18 +150,18 @@ func open_opts(paused: bool) -> void:
 	show_page(opts)
 
 func marks() -> void:
-	for p in [[shake, "shake"], [wide, "full"]]:
+	for p in [[shake, "shake"], [wide, "full"], [test, "test"]]:
 		p[0].text = "Есть" if g.opt(p[1]) > 0 else "Нет"
 		hud.paint(p[0], g.opt(p[1]) > 0)
+	folder.visible = g.opt("test") > 0 and not OS.has_feature("web")
 
 func ask_new() -> void:
-	if g.has_progress():
-		show_page(sure)
-	else:
-		start_new()
+	warn.visible = g.has_progress()
+	show_page(sure)
 
-func start_new() -> void:
+func start_new(playtest := false) -> void:
 	g.new_game()
+	g.set_opt("test", 1 if playtest else 0)
 	visible = false
 	hud.show_den()
 

@@ -8,6 +8,8 @@ const Events := preload("res://scripts/hungry/events.gd")
 const Form := preload("res://scripts/hungry/form.gd")
 const Vents := preload("res://scripts/hungry/vents.gd")
 const Boss := preload("res://scripts/hungry/boss.gd")
+const Record := preload("res://scripts/hungry/record.gd")
+const Lesson := preload("res://scripts/hungry/lesson.gd")
 const Wrath := preload("res://scripts/hungry/wrath.gd")
 const City := preload("res://scripts/hungry/city.gd")
 const Art := preload("res://scripts/art.gd")
@@ -34,12 +36,14 @@ var city
 var events
 var wrath
 var vents: Vents
+var rec: Record
+var lesson: Lesson
 var boss: Boss
 var form: Form
 var font: Font = preload("res://assets/fonts/RussoOne-Regular.ttf")
 
 var save := {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "set": {}}
-const OPTS := {"sfx": 0.8, "amb": 0.6, "shake": 1.0, "full": 0.0}
+const OPTS := {"sfx": 0.8, "amb": 0.6, "shake": 1.0, "full": 0.0, "test": 0.0}
 var map: Dictionary = Tune.CITIES[0]   # какой город едим
 
 # ---------- вылазка ----------
@@ -133,8 +137,11 @@ func _ready() -> void:
 	events = Events.new(self)
 	wrath = Wrath.new(self)
 	vents = Vents.new(self)
+	rec = Record.new(self)
+	lesson = Lesson.new(self)
 	boss = Boss.new(self)
 	form = Form.new(self)
+	rec.clear()
 	hud = preload("res://scripts/hungry/hud.gd").new()
 	add_child(hud)
 	reset()
@@ -254,12 +261,14 @@ func ask() -> void:
 		mend(30)
 		return
 	choosing = true
+	rec.asking()
 	hud.show_choice()
 
 func take(i: int) -> void:
 	if not choosing or i >= offer.size():
 		return
 	var k: String = offer[i]
+	rec.picked(k)
 	if city_offer():
 		choosing = false
 		was_boost = true
@@ -291,6 +300,7 @@ func city_offer() -> bool:
 func swap() -> void:
 	if choosing and not form_offer() and not city_offer() and swaps > 0:
 		swaps -= 1
+		rec.note("swap", {"of": offer})
 		make_offer()
 		hud.show_choice()
 
@@ -460,6 +470,7 @@ func enter_town() -> void:
 	city.build()
 	vents.reset()
 	boss.reset()
+	lesson.reset()
 	events.reset()
 	wrath.reset(Tune.ANGER_START[town])
 	foes = []; folk = []; shots = []; bits = []; pops = []; rings = []
@@ -484,10 +495,10 @@ func enter_town() -> void:
 	won_now = false
 	new_best = false
 	slow = 0.0
-	for i in 150:
-		var x := randf_range(320, WW - 150)
+	for i in 50 if map.has("calm") else 150:
+		var x := randf_range(320, right() - 150)
 		add_folk(x, randf() < 0.3)
-	for i in 8:
+	for i in 0 if map.has("calm") else 8:
 		add_foe("bunker", 950.0 + i * 760 + randf_range(-60, 60), 0.0)
 	place_body()
 	cam.zoom = Vector2.ONE * zoom_want()
@@ -498,11 +509,34 @@ func enter_town() -> void:
 func add_folk(x: float, car: bool) -> void:
 	folk.append({"x": x, "dir": 1.0 if randf() < 0.5 else -1.0, "v": randf_range(28, 60), "c": [Color("#ed8fb4"), Color("#ffd58a"), Color("#a8e6f0"), Color("#f1f0e8")].pick_random(), "t": randf() * 9, "car": car})
 
+## Правый край города: деревни занимают не всю карту.
+func right() -> float:
+	return map.get("width", float(WW))
+
+## Обычное начало захода. Кто ещё не прошёл деревни, начинает с них.
+func hunt() -> void:
+	begin(Tune.VILLAGE if not save.wins.has(str(Tune.VILLAGE)) and not port_open() else 0)
+
+## Деревни можно пропустить из паузы.
+func skip_village() -> void:
+	save.wins[str(Tune.VILLAGE)] = 1
+	rec.note("skip")
+	store()
+	travel(0)
+
+func toppled(p: Vector2, floors: int) -> void:
+	shake = maxf(shake, 5.0 + floors * 0.15)
+	rings.append({"p": p, "l": 1.0, "r": 60.0 + floors * 2.0})
+	if floors >= 20:
+		say(p + Vector2(0, -40), "рухнул!", Color("#ffd58a"), true)
+	snd.play("bigboom" if floors >= 30 else "boom", p.distance_to(pos))
+
 ## from: 0 — с Окраины, −1 — сразу к выбору второго города, иначе прямо в этот город.
 func begin(from := 0) -> void:
 	town_from = from
+	rec.clear()
 	reset(maxi(0, from))
-	if from != 0:
+	if from != 0 and from != Tune.VILLAGE:
 		# даём уровни, которые набрал бы по дороге
 		level += Tune.PORT_LEVELS + (6 if from == Tune.CAPITAL else 0)
 		picks = level - 1
@@ -512,6 +546,7 @@ func begin(from := 0) -> void:
 	paused = false
 	was_boost = true
 	save.runs = int(save.runs) + 1
+	rec.start(from)
 	hud.show_run()
 	snd.play("breach")
 	if from < 0:
@@ -521,6 +556,7 @@ func finish(win := false) -> void:
 	running = false
 	choosing = false
 	won_now = win
+	rec.end("win" if win else "death" if hp <= 0 else "stop")
 	note_town(win)
 	save.food = int(save.food) + roundi(food * Tune.PAY)
 	store()
@@ -538,6 +574,8 @@ func note_town(eaten: bool) -> void:
 func town_done() -> void:
 	note_town(true)
 	store()
+	rec.snap()
+	rec.note("eaten", {"town": town})
 	moving = 3.0
 	foes = []
 	shots = []
@@ -546,7 +584,9 @@ func town_done() -> void:
 	snd.play("win")
 
 func next_town() -> void:
-	if town == 0:
+	if town == Tune.VILLAGE:
+		travel(0)
+	elif town == 0:
 		ask_city()
 	else:
 		travel(Tune.CAPITAL)
@@ -554,14 +594,17 @@ func next_town() -> void:
 func ask_city() -> void:
 	offer = ["city1", "city2", "city3"]
 	choosing = true
+	rec.asking()
 	hud.show_choice()
 
 func travel(to: int) -> void:
+	var small := town == Tune.VILLAGE
 	town = to
-	if clock > 0:
+	if clock > 0 and not small:
 		mass *= Tune.MOLT
 		mend(hp_max() * 0.5)
 	enter_town()
+	rec.town()
 	hud.flash(map.n)
 
 ## Звенящий этаж съеден: дом рассыплется сам.
@@ -590,6 +633,8 @@ func palace_house() -> int:
 	return 0
 
 func goal_text() -> String:
+	if lesson.on:
+		return "Деревни: урок %d из %d" % [lesson.at + 1, Lesson.STEPS.size()]
 	if not map.has("capital"):
 		return "%s: %d%% из %d%%" % [map.n, floori(city.share() * 100), roundi(map.win * 100)]
 	var n: int = city.gens()
@@ -609,6 +654,7 @@ func stage_of(s: float) -> int:
 # ---------- кадр ----------
 func _process(dt: float) -> void:
 	now += dt
+	rec.frame(dt)
 	dt = minf(dt, 1.0 / 30.0)
 	if running and picks > 0 and not choosing and not paused and moving <= 0:
 		ask()
@@ -646,7 +692,7 @@ func view(dt: float) -> void:
 func cam_goal() -> Vector2:
 	var half := get_viewport_rect().size / cam.zoom.x / 2.0
 	var to := pos + vel * 0.22
-	to.x = clampf(to.x, half.x, WW - half.x) if half.x * 2 < WW else WW / 2.0
+	to.x = clampf(to.x, half.x, right() - half.x) if half.x * 2 < right() else right() / 2.0
 	# под землёй город остаётся в кадре: видно, куда вылетать
 	to.y = maxf(minf(to.y, line_at(pos.x) + half.y * 0.3), pos.y - half.y * 0.72)
 	to.y = minf(to.y, WH - half.y)
@@ -658,6 +704,8 @@ func zoom_want() -> float:
 func step(dt: float) -> void:
 	clock += dt
 	town_time += dt
+	rec.step(dt)
+	lesson.step()
 	safe -= dt
 	if moving > 0:
 		moving -= dt
@@ -693,6 +741,8 @@ func step(dt: float) -> void:
 		if b.pull and b.l < b.full - 0.22:
 			b.v = (pos - b.p).normalized() * 900
 		b.p += b.v * dt
+	if map.has("calm"):
+		hp = maxf(hp, 25)   # в деревнях не умирают
 	if hp <= 0:
 		finish()
 	elif map.has("capital"):
@@ -700,7 +750,7 @@ func step(dt: float) -> void:
 			finish(true)
 		elif not boss.on and city.palace_gone() >= 0.6 and city.gens() == 0:
 			boss.wake(city.cols.filter(func(c): return c.house == palace_house())[5].x)
-	elif city.share() >= map.win and moving <= 0 and not choosing:
+	elif city.share() >= map.win and moving <= 0 and not choosing and lesson.ready_to_go():
 		town_done()
 
 func move(dt: float) -> void:
@@ -740,6 +790,8 @@ func move(dt: float) -> void:
 		if press and dashes > 0:
 			dashes -= 1
 			form.dashed()
+			rec.acc.dash += 1
+			lesson.did("dash")
 			diving = up("dive") > 0 and sin(want) > 0.55
 			leaps += 1
 			meals = 0
@@ -763,8 +815,8 @@ func move(dt: float) -> void:
 			snd.play("dirt", 0.0, 1.0 / sqrt(s))
 			burst(pos, 14, map.ground[1], 260 * sqrt(s))
 	pos += vel * dt
-	if pos.x < 30 or pos.x > WW - 30:
-		pos.x = clampf(pos.x, 30, WW - 30)
+	if pos.x < 30 or pos.x > right() - 30:
+		pos.x = clampf(pos.x, 30, right() - 30)
 		vel.x = -vel.x
 		ang = vel.angle()
 	if pos.y > WH - 40:
@@ -825,6 +877,8 @@ func place_body() -> void:
 func eat(dt: float) -> void:
 	var r := bite_r()
 	var res: Vector2i = city.bite(pos + Vector2.from_angle(ang) * 8 * size(), r, power(), 1.0, 0.15)
+	if res.y > 0:
+		rec.acc.grind += dt
 	if res.x > 0:
 		# прочный этаж тормозит, мелочь пролетаем насквозь
 		vel *= form.drag() if res.y > 0 else 0.965
@@ -915,6 +969,8 @@ func end_combo() -> void:
 func ate_block(x: float, y: float, kind: int, part: float) -> void:
 	var info: Dictionary = Tune.BLOCKS[kind]
 	form.ate_floor()
+	rec.floor_gone(kind)
+	lesson.did("dive")
 	if part >= 1.0:
 		swallow(Vector2(x, y), info.food, map.walls[kind])
 		if up("chain") and later.size() < 12:
@@ -962,6 +1018,7 @@ func hurt(f: Dictionary, d: float) -> void:
 	f.hit = 0.1
 	if f.hp <= 0 and foes.has(f):
 		foes.erase(f)
+		lesson.did(f.k)
 		swallow(f.p, Tune.FOES[f.k].food * (2 if up("hunt") else 1), Color("#ed629f"))
 		if up("hunt"):
 			dashes = dash_max()
@@ -1016,8 +1073,8 @@ func step_folk(dt: float) -> void:
 			f.dir = signf(f.x - pos.x) if f.x != pos.x else 1.0
 		f.x += f.dir * f.v * (2.4 if scared else 0.5) * (1.6 if f.car else 1.0) * dt
 		f.t += dt * (3.0 if scared else 1.0)
-		if f.x < 30 or f.x > WW - 30:
-			f.x = clampf(f.x, 30, WW - 30)
+		if f.x < 30 or f.x > right() - 30:
+			f.x = clampf(f.x, 30, right() - 30)
 			f.dir = -f.dir
 
 func step_shots(dt: float) -> void:
@@ -1074,6 +1131,7 @@ func wound(d: float, p: Vector2, by := "") -> void:
 	d *= wrath.hard() * (1.0 - 0.15 * up("armor")) * (1.0 - 0.02 * den("dodge"))
 	hp -= d
 	hurt_by = by
+	rec.hurt(by, d)
 	hits += 1
 	shake = maxf(shake, 6)
 	say(p + Vector2(0, -24), "−%d" % maxi(1, roundi(d)), Color("#ed629f"))
@@ -1141,11 +1199,16 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		take(e.keycode - KEY_1)
 	elif choosing and e.keycode == KEY_R:
 		swap()
+	elif e.physical_keycode == KEY_B and running and rec.on():
+		rec.note("mark", {"town": town, "share": snappedf(city.share(), 0.001), "lvl": level})
+		hud.flash("Отмечено: скучно")
 	elif e.keycode == KEY_ESCAPE and running and not choosing:
 		paused = not paused
 		hud.show_pause(paused)
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and running and rec:
+		rec.end("closed")
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and running and not choosing and aim_override == null and hud:
 		paused = true
 		hud.show_pause(true)
