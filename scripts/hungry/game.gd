@@ -6,6 +6,8 @@ extends Node2D
 const Tune := preload("res://scripts/hungry/tune.gd")
 const Events := preload("res://scripts/hungry/events.gd")
 const Form := preload("res://scripts/hungry/form.gd")
+const Vents := preload("res://scripts/hungry/vents.gd")
+const Boss := preload("res://scripts/hungry/boss.gd")
 const Wrath := preload("res://scripts/hungry/wrath.gd")
 const City := preload("res://scripts/hungry/city.gd")
 const Art := preload("res://scripts/art.gd")
@@ -31,6 +33,8 @@ var hud
 var city
 var events
 var wrath
+var vents: Vents
+var boss: Boss
 var form: Form
 var font: Font = preload("res://assets/fonts/RussoOne-Regular.ttf")
 
@@ -128,6 +132,8 @@ func _ready() -> void:
 	city = City.new(self)
 	events = Events.new(self)
 	wrath = Wrath.new(self)
+	vents = Vents.new(self)
+	boss = Boss.new(self)
 	form = Form.new(self)
 	hud = preload("res://scripts/hungry/hud.gd").new()
 	add_child(hud)
@@ -185,6 +191,7 @@ func load_save() -> void:
 func best(i: int) -> float:
 	return float(save.bests.get(str(i), 0.0))
 
+## Окраина съедена хоть раз: можно начинать со второго города.
 func port_open() -> bool:
 	return int(save.wins.get("0", 0)) > 0
 
@@ -253,6 +260,13 @@ func take(i: int) -> void:
 	if not choosing or i >= offer.size():
 		return
 	var k: String = offer[i]
+	if city_offer():
+		choosing = false
+		was_boost = true
+		offer = []
+		hud.show_choice()
+		travel(int(k.trim_prefix("city")))
+		return
 	if form_offer():
 		form.take(k)
 	else:
@@ -269,10 +283,13 @@ func take(i: int) -> void:
 	hud.show_choice()
 
 func form_offer() -> bool:
-	return not offer.is_empty() and not Tune.UPS.has(offer[0])
+	return not offer.is_empty() and not Tune.UPS.has(offer[0]) and not city_offer()
+
+func city_offer() -> bool:
+	return not offer.is_empty() and offer[0].begins_with("city")
 
 func swap() -> void:
-	if choosing and not form_offer() and swaps > 0:
+	if choosing and not form_offer() and not city_offer() and swaps > 0:
 		swaps -= 1
 		make_offer()
 		hud.show_choice()
@@ -441,6 +458,8 @@ func enter_town() -> void:
 	map = Tune.CITIES[town]
 	gen_ground()
 	city.build()
+	vents.reset()
+	boss.reset()
 	events.reset()
 	wrath.reset(Tune.ANGER_START[town])
 	foes = []; folk = []; shots = []; bits = []; pops = []; rings = []
@@ -479,13 +498,14 @@ func enter_town() -> void:
 func add_folk(x: float, car: bool) -> void:
 	folk.append({"x": x, "dir": 1.0 if randf() < 0.5 else -1.0, "v": randf_range(28, 60), "c": [Color("#ed8fb4"), Color("#ffd58a"), Color("#a8e6f0"), Color("#f1f0e8")].pick_random(), "t": randf() * 9, "car": car})
 
+## from: 0 — с Окраины, −1 — сразу к выбору второго города, иначе прямо в этот город.
 func begin(from := 0) -> void:
 	town_from = from
-	reset(from)
-	if from > 0:
-		# сразу в порт: даём уровни, которые набрал бы по дороге
-		level += Tune.PORT_LEVELS
-		picks = Tune.PORT_LEVELS
+	reset(maxi(0, from))
+	if from != 0:
+		# даём уровни, которые набрал бы по дороге
+		level += Tune.PORT_LEVELS + (6 if from == Tune.CAPITAL else 0)
+		picks = level - 1
 		mass = 3500.0
 		stage = stage_of(size())
 	running = true
@@ -494,6 +514,8 @@ func begin(from := 0) -> void:
 	save.runs = int(save.runs) + 1
 	hud.show_run()
 	snd.play("breach")
+	if from < 0:
+		ask_city()
 
 func finish(win := false) -> void:
 	running = false
@@ -512,26 +534,70 @@ func note_town(eaten: bool) -> void:
 	if eaten:
 		save.wins[id] = int(save.wins.get(id, 0)) + 1
 
-## Город съеден: дальше следующий или победа.
+## Город съеден: дальше второй на выбор, потом Столица.
 func town_done() -> void:
-	if town + 1 >= Tune.CITIES.size():
-		finish(true)
-		return
 	note_town(true)
 	store()
 	moving = 3.0
 	foes = []
 	shots = []
 	wrath.hunters = []
-	hud.flash("Город съеден! Дальше — %s" % Tune.CITIES[town + 1].n)
+	hud.flash("%s: съедено!" % map.n)
 	snd.play("win")
 
 func next_town() -> void:
-	town += 1
-	mass *= Tune.MOLT
-	mend(hp_max() * 0.5)
+	if town == 0:
+		ask_city()
+	else:
+		travel(Tune.CAPITAL)
+
+func ask_city() -> void:
+	offer = ["city1", "city2", "city3"]
+	choosing = true
+	hud.show_choice()
+
+func travel(to: int) -> void:
+	town = to
+	if clock > 0:
+		mass *= Tune.MOLT
+		mend(hp_max() * 0.5)
 	enter_town()
 	hud.flash(map.n)
+
+## Звенящий этаж съеден: дом рассыплется сам.
+func rang(p: Vector2) -> void:
+	for i in 3:
+		rings.append({"p": p, "l": 1.0 + 0.25 * i, "r": 130.0 + 60 * i})
+	shake = maxf(shake, 8)
+	snd.play("win", p.distance_to(pos), 1.6)
+
+func shield_down() -> void:
+	hud.flash("Щит упал! Дворец открыт!")
+	shake = 16
+	snd.play("bigboom")
+
+func shield_hit(p: Vector2) -> void:
+	if boss.shield_say < clock:
+		boss.shield_say = clock + 1.2
+		say(p + Vector2(0, -30), "щит", Color("#a8e6f0"), true)
+		rings.append({"p": p, "l": 1.0, "r": 60.0})
+
+## Строка цели в углу экрана.
+func palace_house() -> int:
+	for c in city.cols:
+		if c.was == 5:
+			return c.house
+	return 0
+
+func goal_text() -> String:
+	if not map.has("capital"):
+		return "%s: %d%% из %d%%" % [map.n, floori(city.share() * 100), roundi(map.win * 100)]
+	var n: int = city.gens()
+	if n > 0:
+		return "Столица: генераторы %d из 3" % (3 - n)
+	if not boss.on:
+		return "Столица: дворец %d%% из 60%%" % floori(city.palace_gone() * 100)
+	return "Столица: Царь-червь"
 
 func stage_of(s: float) -> int:
 	var n := 0
@@ -609,6 +675,8 @@ func step(dt: float) -> void:
 			smash(q.p, q.r, q.d, q.has("quiet"))
 	city.step(dt)
 	events.step(dt)
+	vents.step(dt)
+	boss.step(dt)
 	if moving <= 0:
 		wrath.step(dt)
 	step_foes(dt)
@@ -627,7 +695,12 @@ func step(dt: float) -> void:
 		b.p += b.v * dt
 	if hp <= 0:
 		finish()
-	elif city.share() >= Tune.WIN and moving <= 0:
+	elif map.has("capital"):
+		if boss.dead:
+			finish(true)
+		elif not boss.on and city.palace_gone() >= 0.6 and city.gens() == 0:
+			boss.wake(city.cols.filter(func(c): return c.house == palace_house())[5].x)
+	elif city.share() >= map.win and moving <= 0 and not choosing:
 		town_done()
 
 func move(dt: float) -> void:
@@ -782,6 +855,7 @@ func eat(dt: float) -> void:
 ## Бьёт всё подвижное, кроме людей: события и охотников.
 func strike(p: Vector2, r: float, d: float) -> void:
 	events.bite(p, r, d)
+	boss.bite(p, r, d)
 	wrath.bite(p, r, d * ({"drill": 3.0}.get(form.kind, 1.0)) * (3.0 if form.path == "deep" else 1.0))
 
 func gain(n: float) -> void:
@@ -1120,7 +1194,9 @@ func _draw() -> void:
 	var vs := get_viewport_rect().size / cam.zoom.x
 	var x0 := cam.position.x - vs.x / 2
 	var x1 := cam.position.x + vs.x / 2
+	vents.draw(self, x0, x1)
 	city.draw(self, x0, x1)
+	draw_shield()
 	for f in folk:
 		if f.x > x0 and f.x < x1:
 			draw_folk(f)
@@ -1134,6 +1210,7 @@ func _draw() -> void:
 		part(f.k, f.p + Vector2(0, 2), Tune.FOES[f.k].w, 0, f.k != "drone", tint, Vector2(f.side, 1))
 	events.draw(self)
 	wrath.draw()
+	boss.draw()
 	form.draw()
 	draw_worm()
 	for b in shots:
@@ -1162,6 +1239,22 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO)
 	if running and not choosing and aim_override == null:
 		draw_arc(get_global_mouse_position(), 9 * z, 0, TAU, 24, Color(1, 1, 1, 0.7), 2 * z)
+
+## Купол над дворцом и лучи к генераторам, пока они целы.
+func draw_shield() -> void:
+	if not map.has("capital") or city.gens() == 0:
+		return
+	var mine: Array = city.cols.filter(func(c): return c.was == 5)
+	var mid := Vector2(mine[5].x, line_at(mine[5].x))
+	var on := Color(0.66, 0.9, 0.94, 0.5 + 0.15 * sin(now * 4))
+	draw_circle(mid, 470, Color(0.66, 0.9, 0.94, 0.07))
+	draw_arc(mid, 470, PI, TAU, 64, on, 6)
+	var seen := {}
+	for c in city.cols:
+		if c.was == 4 and not c.list.is_empty() and not seen.has(c.house):
+			seen[c.house] = true
+			var from := Vector2(c.x + 42, c.list[-1].y - 40)
+			draw_line(from, mid + (from - mid).limit_length(470), Color(on, 0.35), 4)
 
 func draw_worm() -> void:
 	var s := size()

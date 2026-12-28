@@ -1,7 +1,7 @@
 extends SceneTree
 ## Бот «Прожорливого»: играет заходы целиком, способности берёт наугад, в логове тратит всё.
 ## Печатает строку на каждую минуту и итог захода.
-## godot --headless --path . -s tests/hungry_bot.gd -- <сколько заходов> [1 — начинать с порта] [форма] [путь]
+## godot --headless --path . -s tests/hungry_bot.gd -- <сколько заходов> [номер города, 0 — с начала] [форма] [путь] [city1…city3]
 
 const Tune := preload("res://scripts/hungry/tune.gd")
 var game
@@ -20,7 +20,7 @@ func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "set": {"sfx": 0.0, "amb": 0.0}}
 	game.apply_opts()
-	var from := 1 if args.size() > 1 and args[1] == "1" else 0
+	var from := int(args[1]) if args.size() > 1 else 0
 	for n in int(args[0]) if args.size() > 0 else 1:
 		var t0 := Time.get_ticks_msec()
 		var worst := 0
@@ -32,8 +32,9 @@ func run() -> void:
 		var ten := 0.0
 		while game.running and steps < 3600 * 40:
 			steps += 1
-			while game.picks > 0 and game.running:
-				game.ask()
+			while game.running and (game.choosing or game.picks > 0 and game.moving <= 0):
+				if not game.choosing:
+					game.ask()
 				if game.choosing:
 					var want: Array = game.offer.filter(func(k): return args.slice(2).has(k))
 					game.take(game.offer.find(want[0]) if not want.is_empty() else randi() % game.offer.size())
@@ -47,9 +48,9 @@ func run() -> void:
 				ten = game.clock
 			low = minf(low, game.hp / game.hp_max())
 			if steps % 3600 == 0:
-				print("  мин %d: %s %d%%, ур %d, %s, злость %.1f, здоровье %d/%d (мин %d%%), людей %d, охотников %d" % [steps / 3600, game.map.n.left(4), game.city.share() * 100, game.level, Tune.NAMES[game.stage], game.wrath.anger, game.hp, game.hp_max(), low * 100, game.foes.size(), game.wrath.hunters.size()])
+				print("  мин %d: %s, ур %d, %s, злость %.1f, здоровье %d/%d (мин %d%%), людей %d, охотников %d" % [steps / 3600, game.goal_text(), game.level, Tune.NAMES[game.stage], game.wrath.anger, game.hp, game.hp_max(), low * 100, game.foes.size(), game.wrath.hunters.size()])
 				low = 1.0
-		print("ЗАХОД %d: 10 уровней за %d с, %s, всего %d:%02d, %s %d%%, %s, ур %d, корм %d, событий %d, попаданий %d, охотников съедено %d, добили %s, шаг ср %.2f макс %.1f мс, куплено %s" % [n + 1, ten, game.form.title(), int(game.clock) / 60, int(game.clock) % 60, game.map.n, game.city.share() * 100, "ПОБЕДА" if game.won_now else "смерть", game.level, game.food, game.events.done, game.hits, game.killed, game.hurt_by, float(Time.get_ticks_msec() - t0) / steps, worst / 1000.0, shop()])
+		print("ЗАХОД %d: 10 уровней за %d с, %s, всего %d:%02d, %s, %s, ур %d, корм %d, событий %d, попаданий %d, босс %d%%, охотников съедено %d, добили %s, шаг ср %.2f макс %.1f мс, куплено %s" % [n + 1, ten, game.form.title(), int(game.clock) / 60, int(game.clock) % 60, game.goal_text(), "ПОБЕДА" if game.won_now else "смерть", game.level, game.food, game.events.done, game.hits, 100 * game.boss.hp / game.boss.top, game.killed, game.hurt_by, float(Time.get_ticks_msec() - t0) / steps, worst / 1000.0, shop()])
 	quit()
 
 func shop() -> Array:
@@ -71,8 +72,21 @@ func pick():
 	var at = game.events.mark()
 	if at != null and at.x > 60 and at.x < game.WW - 60 and absf(at.x - game.pos.x) < 800:
 		return {"x": at.x + game.events.cars[0].dir * game.events.cars[0].v * 0.4, "list": [{"y": at.y}]}
+	if game.boss.on:
+		return {"x": game.boss.tail().x, "list": [{"y": game.boss.tail().y}], "boss": true}
+	var open: bool = game.map.has("capital") and game.city.gens() == 0
+	var bells := {}
+	if game.map.has("bells"):
+		for h in game.city.houses:
+			var b2 = game.city.bell_of(h)
+			if b2 != null and absf(b2.x - game.pos.x) < bv_near(bells):
+				bells = {"x": b2.x, "list": [{"y": b2.y + 12}]}
+		if not bells.is_empty():
+			return bells
 	for c in game.city.cols:
 		if c.list.is_empty():
+			continue
+		if game.map.has("capital") and c.was != (5 if open else 4):
 			continue
 		var b: Dictionary = c.list[-1]
 		var worth: float = c.list.size() * Tune.BLOCKS[b.k].food / maxf(1.0, b.max / game.power())
@@ -81,6 +95,9 @@ func pick():
 			bv = v
 			best = c
 	return best
+
+func bv_near(b: Dictionary) -> float:
+	return 1e9 if b.is_empty() else absf(b.x - game.pos.x)
 
 func think(c, n: int) -> void:
 	if c == null:
@@ -92,6 +109,10 @@ func think(c, n: int) -> void:
 		game.aim_override = Vector2(p.x + (400 if n % 1800 < 900 else -400), line + 420 + 120 * sin(n * 0.03))
 		game.boost_override = false
 		return
+	if c.has("boss"):
+		game.aim_override = Vector2(c.x, c.list[0].y)
+		game.boost_override = n % 40 < 30
+		return
 	if (game.map.sand or game.form.kind == "drill") and c.has("ground"):
 		# порт: ходим челноком под домом
 		if n % 90 == 0 or absf(p.x - c.x) > 200 * game.size():
@@ -102,7 +123,7 @@ func think(c, n: int) -> void:
 		game.boost_override = false
 		return
 	if game.air:
-		var b: Dictionary = c.list[c.list.size() / 2] if not c.list.is_empty() else {"y": line}
+		var b: Dictionary = c.list[c.list.size() / 2 if not game.map.has("armor") else c.list.size() - 1] if not c.list.is_empty() else {"y": line}
 		game.aim_override = Vector2(c.x, b.y - 12)
 		# человек жмёт рывок не каждый кадр
 		game.boost_override = n % 24 < 3
@@ -114,5 +135,5 @@ func think(c, n: int) -> void:
 	else:
 		game.aim_override = Vector2(c.x, line + 200 * game.size())
 		game.boost_override = absf(c.x - p.x) > 900 or game.form.kind == "ram"
-		if absf(c.x - p.x) < 80 * game.size() and p.y > line + 110 * game.size() and (game.form.kind != "ram" or game.form.charge > 0.8 or n % 200 < 2):
+		if absf(c.x - p.x) < 80 * game.size() and p.y > line + 110 * game.size() and (game.form.kind != "ram" or game.form.charge > 0.8 or n % 200 < 2) or n % 300 < 2:
 			jump = 70

@@ -244,12 +244,80 @@ func run() -> void:
 	game.city.gone = game.city.total * 0.95
 	steps(1)
 	check(game.running and game.moving > 0 and int(game.save.wins["0"]) == 1, "город съеден, заход продолжается")
-	steps(200)
-	check(game.running and game.town == 1 and game.map.sand and game.up("teeth") == 2 and game.form.kind == "ram", "переполз в порт со способностями")
+	for i in 200:
+		if not game.choosing: steps(1)
+	check(game.city_offer() and game.offer.size() == 3 and game.hud.choice.visible, "после Окраины выбор из трёх городов")
+	game.take(0)
+	check(game.running and not game.choosing and game.town == 1 and game.map.sand and game.up("teeth") == 2 and game.form.kind == "ram", "переполз в порт со способностями")
 	check(game.port_open(), "порт открыт и из логова")
 	game.city.gone = game.city.total * 0.95
+	for i in 200: steps(1)
+	check(game.running and game.town == Tune.CAPITAL, "после второго города — Столица")
+	game.begin(-1)
+	check(game.city_offer() and game.picks == Tune.PORT_LEVELS, "из логова можно начать со второго города")
+	game.take(1)
+	check(game.town == 2 and game.running, "выбран Кристальный квартал")
+
+	# Кристальный квартал: звенящий этаж рушит дом
+	fresh(2)
+	var house: int = game.city.cols[0].house
+	var tall2: Array = game.city.cols.filter(func(q): return q.house == house)
+	for q in tall2:
+		for i in range(q.list.size() - 1, -1, -1):
+			if q.list[i].bell:
+				game.city.drop(q, i, 1.0)
+				break
+	for i in 240: game.city.step(1.0 / 60.0)
+	check(tall2.all(func(q): return q.list.is_empty()), "звенящий этаж обрушил весь дом")
+	var bells := {}
+	for q in game.city.cols:
+		for b in q.list:
+			if b.bell: bells[q.house] = true
+	check(bells.size() == game.city.houses - 1, "в каждом доме есть звенящий этаж")
+
+	# Пепельная крепость: броня и гейзер
+	fresh(3)
+	var ac: Dictionary = game.city.cols.filter(func(q): return q.list.size() >= 6)[0]
+	check(ac.list[0].armor and not ac.list[-1].armor, "низ дома в броне")
+	var ah: float = ac.list[0].hp
+	game.city.bite(Vector2(ac.x, ac.list[0].y - 12), 4.0, 0.1, 1.0, 0.0)
+	check(absf(ah - ac.list[0].hp - 0.1 * Tune.ARMOR / game.wrath.wall()) < 0.001, "броня держит удар")
+	while not ac.list[-1].armor: game.city.drop(ac, ac.list.size() - 1, 0.0)
+	game.city.bite(Vector2(ac.x, ac.list[-1].y - 12), 4.0, 0.01, 1.0, 0.0)
+	check(ac.list.is_empty() or not ac.list[0].armor, "без верха броня лопнула")
+	check(game.vents.list.size() >= 8, "гейзеры на месте")
+	var vent: Dictionary = game.vents.list[3]
+	game.pos = Vector2(vent.x, game.line_at(vent.x) + 90); game.air = false; game.vel = Vector2.ZERO
+	vent.off = 5.0 - fmod(game.clock, 6.0)
+	game.vents.step(0.01)
+	check(game.air and game.vel.y < -800, "гейзер подбросил")
+
+	# Столица: щит, генераторы, дворец, Царь-червь
+	fresh(Tune.CAPITAL)
+	check(game.city.gens() == 3 and game.city.palace > 60, "три генератора и дворец")
+	var pc: Dictionary = game.city.cols.filter(func(q): return q.was == 5)[5]
+	var ph: float = pc.list[0].hp
+	game.city.bite(Vector2(pc.x, pc.list[0].y - 12), 4.0, 5.0, 1.0, 0.0)
+	check(pc.list[0].hp == ph, "щит не пускает к дворцу")
+	for q in game.city.cols:
+		while q.was == 4 and not q.list.is_empty(): game.city.drop(q, 0, 0.0)
+	check(game.city.gens() == 0, "генераторы съедены")
+	game.city.bite(Vector2(pc.x, pc.list[0].y - 12), 4.0, 1.0, 1.0, 0.0)
+	check(pc.list[0].hp < ph, "без щита дворец поддаётся")
+	for q in game.city.cols:
+		while q.was == 5 and not q.list.is_empty() and game.city.palace_gone() < 0.61: game.city.drop(q, 0, 0.0)
 	steps(1)
-	check(not game.running and game.won_now, "второй город съеден — победа")
+	check(game.boss.on and game.running, "из-под дворца вылез Царь-червь")
+	var bh: float = game.boss.hp
+	game.boss.sore = 0.0
+	game.boss.segs[-1] = game.boss.p + Vector2(0, 700)
+	game.boss.bite(game.boss.segs[-1], 5.0, 10.0)
+	check(absf(bh - game.boss.hp - 10.0) < 0.01, "хвост уязвим")
+	game.boss.sore = 0.0
+	game.boss.hp = 1.0
+	game.boss.bite(game.boss.segs[-1], 5.0, 10.0)
+	steps(1)
+	check(not game.running and game.won_now and int(game.save.wins["4"]) >= 1, "Царь-червь мёртв — финал")
 
 	# дерево
 	var seen := {}
@@ -259,7 +327,7 @@ func run() -> void:
 	check(seen.size() == Tune.UPS.size() and seen.has_all(Tune.UPS.keys()), "каждая способность стоит в ветках один раз: %d" % seen.size())
 	# песчаный порт: подрытый дом сползает и остаётся в песке, под землёй грызётся легко
 	fresh(1)
-	check(game.picks == Tune.PORT_LEVELS, "сразу в порт — с уровнями на выбор")
+	check(game.picks == Tune.PORT_LEVELS, "второй город — с уровнями на выбор")
 	game.picks = 0
 	check(game.map.sand and game.WW == 7200, "порт выбран, карта вдвое шире")
 	c = game.city.cols[8]
@@ -363,7 +431,11 @@ func run() -> void:
 		game.ask()
 		await process_frame
 		await process_frame
-		check(game.form_offer() and view.encloses(game.hud.choice_row.get_global_rect()) and view.encloses(game.hud.choice_title.get_global_rect()), "выбор формы помещается: %s" % size)
+		var form_fits: bool = view.encloses(game.hud.choice_row.get_global_rect())
+		game.ask_city()
+		await process_frame
+		await process_frame
+		check(form_fits and view.encloses(game.hud.choice_row.get_global_rect()) and view.encloses(game.hud.choice_title.get_global_rect()), "выбор формы помещается: %s" % size)
 		game.finish()
 	print("Готово, ошибок: %d" % bad)
 	quit(1 if bad else 0)

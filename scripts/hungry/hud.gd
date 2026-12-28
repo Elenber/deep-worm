@@ -88,8 +88,8 @@ func setup(game) -> void:
 	go.custom_minimum_size = Vector2(300, 60)
 	go.pressed.connect(func(): g.begin())
 	row.add_child(go)
-	port = button("Сразу в порт", 17)
-	port.pressed.connect(func(): g.begin(1))
+	port = button("Сразу во второй город", 17)
+	port.pressed.connect(func(): g.begin(-1))
 	row.add_child(port)
 	var home := button("Меню", 17)
 	home.pressed.connect(func(): menu.open_main())
@@ -257,11 +257,13 @@ func show_choice() -> void:
 	if not g.choosing:
 		return
 	choice_t = 0.9 if g.form_offer() else 0.45
-	var big: bool = g.form_offer()
-	choice_title.text = ("Выбери форму" if g.form.kind == "" else "%s: как расти дальше?" % Tune.FORMS[g.form.kind].n) if big else "Уровень %d" % (g.level - g.picks + 1)
+	var trip: bool = g.city_offer()
+	var big: bool = g.form_offer() or trip
+	choice_title.text = "Куда ползём?" if trip else ("Выбери форму" if g.form.kind == "" else "%s: как расти дальше?" % Tune.FORMS[g.form.kind].n) if big else "Уровень %d" % (g.level - g.picks + 1)
 	for i in g.offer.size():
 		var k: String = g.offer[i]
-		var u: Dictionary = g.form.info(k) if big else Tune.UPS[k]
+		var town: int = int(k.trim_prefix("city")) if trip else 0
+		var u: Dictionary = Tune.CITIES[town] if trip else g.form.info(k) if big else Tune.UPS[k]
 		var b := button("", 16)
 		b.custom_minimum_size = Vector2(300, 340) if big else Vector2(290, 270)
 		b.focus_mode = Control.FOCUS_NONE
@@ -269,15 +271,47 @@ func show_choice() -> void:
 			b.add_theme_stylebox_override("normal", style(Color("#2d3258"), Color("#ffd58a")))
 		b.pressed.connect(func(): if choice_t <= 0: g.take(i))
 		var v := column(b)
-		v.add_child(picture(u.art, 120 if big else 84))
+		v.add_child(postcard(town) if trip else picture(u.art, 120 if big else 84))
 		v.add_child(text(u.n, 24, INK))
-		v.add_child(plain(u.d, 18))
+		v.add_child(plain(u.rule if trip else u.d, 17 if trip else 18))
 		var lvl: int = g.up(k)
 		v.add_child(text(u.where if big else "новая способность" if u.has("new") else "●".repeat(lvl) + "○".repeat(u.max - lvl), 16, Color("#ffd58a") if big or u.has("new") else ACC))
 		v.add_child(text(str(i + 1), 15, DIM))
 		choice_row.add_child(b)
 	reroll.visible = g.swaps > 0 and not big
 	reroll.text = "Другие три (R): осталось %d" % g.swaps
+
+## Открытка города: небо, дома и земля его цветами.
+func postcard(i: int) -> Control:
+	var m: Dictionary = Tune.CITIES[i]
+	var c := Control.new()
+	c.custom_minimum_size = Vector2(0, 120)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.draw.connect(func():
+		var w := c.size.x
+		var a: Color = m.sky[0]
+		var b: Color = m.sky[1]
+		c.draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(w, 0), Vector2(w, 120), Vector2(0, 120)]), PackedColorArray([a, a, b, b]))
+		var hs := [3, 5, 4, 8, 7, 6, 9, 5, 7, 4]
+		for n in hs.size():
+			var x := 10 + n * (w - 20) / hs.size()
+			var wd := (w - 20) / hs.size() - 3
+			for f in hs[n]:
+				var y: float = 92.0 - f * 9
+				var col: Color = m.walls[clampi(hs[n] / 3, 0, 3)]
+				if m.has("armor") and f < hs[n] / 2:
+					col = Color("#6d7389")
+				if m.has("bells") and f == hs[n] - 2 and n % 3 == 0:
+					col = Color("#fff3c4")
+				if m.sand and n % 2 == 0:
+					y += 14
+				c.draw_rect(Rect2(x, y - 9, wd, 8), col)
+		c.draw_rect(Rect2(0, 92, w, 28), Color(m.ground[2], 0.55) if m.sand else m.ground[2])
+		c.draw_rect(Rect2(0, 90, w, 5), m.ground[1])
+		if m.has("vents"):
+			c.draw_rect(Rect2(w * 0.47, 22, 9, 70), Color("#ff9f43"))
+			c.draw_rect(Rect2(w * 0.47 + 3, 30, 3, 62), Color("#ffe2a6")))
+	return c
 
 func refresh() -> void:
 	for k in cards:
@@ -303,17 +337,27 @@ func show_den() -> void:
 	title.text = "Логово"
 	go.text = "На охоту"
 	if not fresh:
-		result.text = "Окраина: %d%%   ·   Песчаный порт: %d%%" % [roundi(g.best(0) * 100), roundi(g.best(1) * 100)]
+		result.text = towns()
 		if g.clock > 0:
-			title.text = "Оба города съедены!" if g.won_now else ("Тебя добили %s" % g.hurt_by if g.hurt_by != "" and g.hp <= 0 else "Заход окончен")
-			var bits: Array = ["%s: съедено %d%%" % [g.map.n, floori(g.city.share() * 100)], "время %d:%02d" % [int(g.clock) / 60, int(g.clock) % 60], "уровень %d" % g.level, Tune.NAMES[g.stage]]
+			title.text = "Столица съедена!" if g.won_now else ("Тебя добили %s" % g.hurt_by if g.hurt_by != "" and g.hp <= 0 else "Заход окончен")
+			var bits: Array = [g.goal_text(), "время %d:%02d" % [int(g.clock) / 60, int(g.clock) % 60], "уровень %d" % g.level, Tune.NAMES[g.stage]]
 			if g.killed > 0:
 				bits.append("съедено охотников: %d" % g.killed)
 			if g.new_best:
 				bits.append("рекорд!")
-			result.text = "   ·   ".join(bits) + "\nкорм +%d" % roundi(g.food * Tune.PAY)
+			if g.won_now:
+				bits.pop_front()
+			result.text = ("Царь-червь мёртв, защищать город больше некому.\nТы свернулся под руинами и впервые за всю жизнь уснул сытым.\n" if g.won_now else "") + "   ·   ".join(bits) + "\nкорм +%d" % roundi(g.food * Tune.PAY)
 			go.text = "Ещё раз"
 	refresh()
+
+## Какие города уже съедены.
+func towns() -> String:
+	var bits: Array = []
+	for i in Tune.CITIES.size():
+		if int(g.save.wins.get(str(i), 0)) > 0:
+			bits.append(Tune.CITIES[i].n)
+	return "Съедено: " + ", ".join(bits) if not bits.is_empty() else "Окраина: лучший заход %d%%" % roundi(g.best(0) * 100)
 
 func show_run() -> void:
 	choice.visible = false
@@ -350,8 +394,8 @@ func tick(dt: float) -> void:
 			tip.text = "Разгонись под землёй и вылети под домом: держи левую кнопку мыши"
 		elif g.clock < 16:
 			tip.text = "В воздухе жми ещё раз: рывок к курсору. Наелся — рывок вернулся"
-	elif g.map.sand and g.best(1) < 0.3 and g.town_time < 14:
-		tip.text = "Песок не держит дома: пройди под ними и возвращайся, этажи сползут в нору"
+	elif g.town > 0 and g.town_time < 12:
+		tip.text = g.map.rule
 	bar.queue_redraw()
 
 ## Сверху одна полоска времени, под ней рост; по бокам город и корм.
@@ -376,11 +420,16 @@ func draw_bar() -> void:
 	var ev: String = g.events.label()
 	if ev != "":
 		put(ev, x, 106, wd, 18, Color("#ffd58a"))
+	if g.boss.on:
+		bar.draw_rect(Rect2(x - 4, 116, wd + 8, 20), BG)
+		bar.draw_rect(Rect2(x, 120, wd * g.boss.hp / g.boss.top, 12), RED)
+		put("Царь-червь: бей в хвост", x, 154, wd, 17, INK)
+		arrow(g.boss.tail())
 	var at = g.events.mark()
 	if at != null:
 		arrow(at)
 	draw_map(W)
-	put("%s: %d%%" % [g.map.n, floori(g.city.share() * 100)], 24, 38, 330, 22, INK, HORIZONTAL_ALIGNMENT_LEFT)
+	put(g.goal_text(), 24, 38, x - 36, 16, INK, HORIZONTAL_ALIGNMENT_LEFT)
 	draw_anger()
 	draw_perks()
 	put("%d:%02d" % [int(g.clock) / 60, int(g.clock) % 60], W - 284, 40, 260, 24, ACC, HORIZONTAL_ALIGNMENT_RIGHT)
@@ -446,7 +495,11 @@ func draw_map(W: float) -> void:
 	for c in g.city.cols:
 		if not c.list.is_empty():
 			var h: float = c.list.size() * 1.6
-			bar.draw_rect(Rect2(x + c.x * k - 1.3, y - h, 2.6, h), DIM)
+			bar.draw_rect(Rect2(x + c.x * k - 1.3, y - h, 2.6, h), [DIM, DIM, DIM, DIM, ACC, Color("#ffd58a")][c.was])
+	for v in g.vents.list:
+		bar.draw_rect(Rect2(x + v.x * k - 1.5, y - 3, 3, 6), Color("#ff9f43"))
+	if g.boss.on:
+		bar.draw_circle(Vector2(x + g.boss.p.x * k, y), 8, RED)
 	bar.draw_line(Vector2(x, y + 1), Vector2(x + wd, y + 1), EDGE, 2)
 	for c in g.events.cars:
 		bar.draw_rect(Rect2(x + clampf(c.p.x, 0, g.WW) * k - 2, y - 5, 4, 5), Color("#ffd58a"))

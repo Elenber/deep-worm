@@ -131,7 +131,7 @@ func open_main() -> void:
 	play.visible = begun
 	hud.paint(fresh, not begun)
 	score.visible = begun
-	score.text = "Корм: %d   ·   Окраина: %d%%   ·   Песчаный порт: %d%%" % [int(g.save.food), roundi(g.best(0) * 100), roundi(g.best(1) * 100)]
+	score.text = "Корм: %d   ·   %s" % [int(g.save.food), hud.towns()]
 	show_page(main)
 
 func open_opts(paused: bool) -> void:

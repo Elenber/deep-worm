@@ -1,0 +1,194 @@
+extends RefCounted
+## Царь-червь: последняя защита Столицы. Голова и тело в броне, уязвим хвост; теряя здоровье, становится короче.
+
+const Tune := preload("res://scripts/hungry/tune.gd")
+const GOLD := Color("#ffd58a")
+const RED := Color("#ed629f")
+
+var g
+var on := false
+var dead := false
+var p := Vector2.ZERO
+var v := Vector2.ZERO
+var a := 0.0
+var hp := 0.0
+var top := 1.0
+var segs: Array = []
+var mode := "hunt"
+var t := 0.0
+var cd := 0.0            # до следующего укуса
+var sore := 0.0          # до следующей раны
+var hit := 0.0
+var shield_say := 0.0
+
+func _init(game) -> void:
+	g = game
+
+func reset() -> void:
+	on = false
+	dead = false
+	segs = []
+
+func wake(x: float) -> void:
+	on = true
+	dead = false
+	p = Vector2(x, g.line_at(x) + 620)
+	v = Vector2(0, -200)
+	a = -PI / 2
+	top = Tune.BOSS.hp
+	hp = top
+	segs = []
+	for i in 18:
+		segs.append(p + Vector2(0, 30 * (i + 1)))
+	mode = "hunt"
+	t = 3.5
+	cd = 1.5
+	g.hud.flash("Царь-червь! Бей в хвост!", RED)
+	g.shake = 18
+	g.snd.play("bigboom")
+
+func tail() -> Vector2:
+	return segs[-1] if not segs.is_empty() else p
+
+func step(dt: float) -> void:
+	if not on:
+		return
+	t -= dt
+	cd -= dt
+	sore -= dt
+	hit -= dt
+	var deep: bool = p.y > g.line_at(p.x)
+	if t <= 0:
+		next()
+	var want := a
+	var fast: float = Tune.BOSS.speed
+	match mode:
+		"hunt":
+			# метит в тело, вокруг головы не вьётся
+			want = (g.segs[g.segs.size() / 2] - p).angle()
+		"mark":
+			want = (g.pos - p).angle()
+			fast = 60.0
+		"rush":
+			fast = 1000.0
+		"spit":
+			want = -PI / 2
+			fast = 620.0
+			if not deep:
+				spit()
+				mode = "hunt"
+				t = randf_range(3.0, 4.5)
+	if mode == "rush":
+		v = Vector2.from_angle(a) * fast
+	elif deep:
+		a += clampf(wrapf(want - a, -PI, PI), -2.6 * dt, 2.6 * dt)
+		v = v.lerp(Vector2.from_angle(a) * fast, minf(1.0, 6 * dt))
+	else:
+		v.y += 780 * dt
+		a = v.angle()
+	p += v * dt
+	p.x = clampf(p.x, 40, g.WW - 40)
+	if p.y > g.WH - 60:
+		p.y = g.WH - 60
+		a = -absf(a)
+	if deep:
+		g.carve(p, 7)
+	var lead := p
+	for i in segs.size():
+		var q: Vector2 = segs[i]
+		if q.distance_to(lead) > 32:
+			q = lead + (q - lead).normalized() * 32
+		segs[i] = q
+		lead = q
+	if cd <= 0:
+		var r: float = 30.0 + 14.0 * g.size()
+		for i in range(-1, g.segs.size()):
+			var q: Vector2 = g.pos if i < 0 else g.segs[i]
+			if q.distance_to(p) < r:
+				cd = 1.0
+				g.wound(Tune.BOSS.rush if mode == "rush" else Tune.BOSS.bite, p, "Царь-червь")
+				break
+
+func next() -> void:
+	match mode:
+		"hunt":
+			mode = ["mark", "mark", "spit", "call"].pick_random()
+			t = 0.9
+			if mode == "spit":
+				t = 4.0
+			elif mode == "call":
+				if g.wrath.hunters.size() < 5:
+					g.wrath.hatch(p.x - 80)
+					g.wrath.hatch(p.x + 80)
+				g.snd.play("alarm")
+				mode = "hunt"
+				t = 3.0
+		"mark":
+			mode = "rush"
+			t = 1.0
+			g.snd.play("dash")
+		_:
+			mode = "hunt"
+			t = randf_range(3.0, 4.5)
+
+func spit() -> void:
+	g.snd.play("boom")
+	for i in 11:
+		var dir := Vector2.from_angle(-PI + PI * (i + 0.5) / 11.0)
+		g.shots.append({"p": p, "v": dir * 340, "l": 3.0, "d": Tune.BOSS.spit, "by": "Царь-червь", "mine": false, "g": 260.0})
+
+func bite(at: Vector2, r: float, d: float) -> void:
+	if not on or sore > 0:
+		return
+	# хвост — три последних звена
+	var k := 0.0
+	if p.distance_to(at) < r + 26:
+		k = 0.12
+	for i in segs.size():
+		if segs[i].distance_to(at) < r + 18:
+			k = maxf(k, 1.0 if i >= segs.size() - 3 else 0.25)
+	if k == 0:
+		return
+	sore = 0.1
+	hit = 0.1
+	hp -= d * k
+	if k == 1.0:
+		g.burst(tail(), 4, GOLD, 260)
+	if hp <= 0:
+		on = false
+		dead = true
+		for q in segs + [p]:
+			g.rings.append({"p": q, "l": 1.0, "r": 90.0})
+			g.burst(q, 6, GOLD, 360)
+		g.shake = 24
+		g.snd.play("bigboom")
+		return
+	var left := 4 + ceili(14.0 * hp / top)
+	while segs.size() > left:
+		g.burst(segs[-1], 12, RED, 340)
+		g.snd.play("boom")
+		g.gain(12.0)
+		g.mend(12.0)
+		segs.pop_back()
+
+func draw() -> void:
+	if not on:
+		return
+	if mode == "mark":
+		var to := p + Vector2.from_angle(a) * 1000
+		g.draw_line(p, to, Color(RED, 0.25 + 0.25 * sin(g.now * 30)), 26)
+	var body := Color(2.2, 2.2, 2.2) if hit > 0 else Color(0.78, 0.55, 0.85)
+	for i in range(segs.size() - 1, -1, -1):
+		var ahead: Vector2 = p if i == 0 else segs[i - 1]
+		var q: float = (ahead - segs[i]).angle()
+		var weak := i >= segs.size() - 3
+		if weak:
+			g.draw_circle(segs[i], 30 + 4 * sin(g.now * 9 + i), Color(GOLD, 0.35))
+		g.part("tail" if i == segs.size() - 1 else "seg_armor", segs[i], 58, q, false, Color(1.5, 1.2, 0.7) if weak and hit <= 0 else body, Vector2(1, -1.0 if cos(q) < 0 else 1.0))
+	g.part("head_ram", p + Vector2.from_angle(a) * 12, 92, a, false, body, Vector2(1, -1.0 if cos(a) < 0 else 1.0))
+	# корона
+	g.draw_set_transform(p, a + (PI if cos(a) < 0 else 0.0))
+	var pts := PackedVector2Array([Vector2(-24, -30), Vector2(-28, -56), Vector2(-14, -42), Vector2(0, -62), Vector2(14, -42), Vector2(28, -56), Vector2(24, -30)])
+	g.draw_colored_polygon(pts, GOLD)
+	g.draw_polyline(pts + PackedVector2Array([pts[0]]), Color("#191b32"), 3)
+	g.draw_set_transform(Vector2.ZERO)

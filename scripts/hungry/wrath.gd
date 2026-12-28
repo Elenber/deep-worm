@@ -45,7 +45,7 @@ func step(dt: float) -> void:
 		g.snd.play("alarm")
 	wave_cd -= dt
 	if wave_cd <= 0:
-		wave_cd = maxf(4.5, 10.0 - anger * 0.5)
+		wave_cd = maxf(4.5, 10.0 - anger * 0.5) * (1.8 if g.boss.on else 1.0)
 		wave += 1
 		send()
 	for i in range(hunters.size() - 1, -1, -1):

@@ -12,6 +12,9 @@ var g
 var cols: Array = []     # {x, ground, still, list: [{y — низ этажа, vy, hp, max, k, t, win}]}
 var total := 0.0         # весь корм города
 var gone := 0.0          # сколько уже разрушено
+var houses := 0           # сколько домов построено; номер дома — в столбике
+var crumble: Array = []  # рассыпаются от звона: {h, t}
+var palace := 0          # этажей во дворце на старте
 var buried := 0          # этажей съедено из-под песка, для подсказки
 
 func _init(game) -> void:
@@ -22,6 +25,9 @@ func build() -> void:
 	total = 0.0
 	gone = 0.0
 	buried = 0
+	houses = 0
+	crumble = []
+	palace = 0
 	var x := 260.0
 	for q in g.map.quarters:
 		var end: float = x + q[1]
@@ -30,18 +36,25 @@ func build() -> void:
 			x = end
 			continue
 		while x < end - 60.0:
-			var wide: int = [3, 3 + randi() % 2, 4, 5][kind]
+			var wide: int = [3, 3 + randi() % 2, 4, 5, 4, 11][kind]
 			var high := randi_range(q[2], q[3])
 			for i in wide:
 				var top := high
 				if kind == 3:
 					top -= absi(i - 2) * 3
+				elif kind == 5:
+					top -= absi(i - 5) * 2
 				elif kind == 2 and (i == 0 or i == wide - 1):
 					top -= 2
 				elif kind == 0 and g.map.sand:
 					top = maxi(1, top - randi() % 3)   # контейнеры стоят неровно
 				add_col(x + i * BW, kind, top)
+			if g.map.has("bells"):
+				hang_bell(wide)
+			houses += 1
 			x += wide * BW + (40 + randi() % 50 if kind < 2 else 26 + randi() % 26)
+			if kind >= 4:   # генератор и дворец стоят по одному
+				break
 		x = end
 
 func add_col(x: float, kind: int, high: int) -> void:
@@ -49,14 +62,61 @@ func add_col(x: float, kind: int, high: int) -> void:
 	var list: Array = []
 	var info: Dictionary = Tune.BLOCKS[kind]
 	for i in high:
-		list.append({"y": ground - i * BH, "vy": 0.0, "hp": info.hp * g.map.hp, "max": info.hp * g.map.hp, "k": kind, "t": 0.0, "acid": 0.0, "win": randi() % 4})
+		list.append({"y": ground - i * BH, "vy": 0.0, "hp": info.hp * g.map.hp, "max": info.hp * g.map.hp, "k": kind, "t": 0.0, "acid": 0.0, "win": randi() % 4, "bell": false, "armor": g.map.has("armor") and high >= 4 and i < ceili(high * 0.5)})
+		palace += 1 if kind == 5 else 0
 		total += info.food
-	cols.append({"x": x, "ground": ground, "still": false, "list": list})
+	cols.append({"x": x, "ground": ground, "still": false, "list": list, "house": houses, "was": kind})
+
+## Звенящий этаж: в верхней половине дома, сам хрупкий.
+func hang_bell(wide: int) -> void:
+	var c: Dictionary = cols[cols.size() - 1 - randi() % wide]
+	var b: Dictionary = c.list[randi_range(c.list.size() / 2, c.list.size() - 1)]
+	b.bell = true
+	b.hp = Tune.BELL_HP
+	b.max = Tune.BELL_HP
+
+func bell_of(house: int):
+	for c in cols:
+		if c.house == house:
+			for b in c.list:
+				if b.bell:
+					return Vector2(c.x, b.y - BH / 2)
+	return null
+
+## Сколько генераторов ещё держат щит дворца.
+func gens() -> int:
+	var seen := {}
+	for c in cols:
+		if not c.list.is_empty() and c.list[0].k == 4:
+			seen[c.house] = true
+	return seen.size()
+
+func palace_gone() -> float:
+	var n := 0
+	for c in cols:
+		if not c.list.is_empty() and c.list[0].k == 5:
+			n += c.list.size()
+	return 1.0 - float(n) / maxi(1, palace)
+
+func crumble_step(dt: float) -> void:
+	for i in range(crumble.size() - 1, -1, -1):
+		var q: Dictionary = crumble[i]
+		q.t -= dt
+		if q.t > 0:
+			continue
+		q.t = 0.04
+		var mine: Array = cols.filter(func(c): return c.house == q.h and not c.list.is_empty())
+		if mine.is_empty():
+			crumble.remove_at(i)
+			continue
+		var c: Dictionary = mine.pick_random()
+		drop(c, c.list.size() - 1, 0.85)
 
 func share() -> float:
 	return gone / maxf(1.0, total)
 
 func step(dt: float) -> void:
+	crumble_step(dt)
 	for c in cols:
 		if g.map.sand:
 			if not c.still:
@@ -156,12 +216,18 @@ func drop(c: Dictionary, i: int, part: float) -> void:
 	c.list.remove_at(i)
 	c.still = false
 	gone += Tune.BLOCKS[b.k].food
+	if b.bell:
+		crumble.append({"h": c.house, "t": 0.12})
+		g.rang(Vector2(c.x, b.y - BH / 2))
+	if b.k == 4 and gens() == 0:
+		g.shield_down()
 	if g.map.sand and sunk(c, b):
 		buried += 1
 	g.ate_block(c.x, b.y - BH / 2, b.k, part)
 
 ## Бьёт все этажи в круге. Возвращает, сколько задел и сколько из них устояло.
 func bite(p: Vector2, r: float, dmg: float, part: float, pause: float) -> Vector2i:
+	var shielded: bool = g.map.has("capital") and gens() > 0
 	var hit := 0
 	var held := 0
 	for c in cols:
@@ -174,12 +240,23 @@ func bite(p: Vector2, r: float, dmg: float, part: float, pause: float) -> Vector
 				continue
 			hit += 1
 			b.t = g.clock + pause
-			b.hp -= dmg / g.wrath.wall() * (Tune.SOFT if g.map.sand and sunk(c, b) else 1.0)
+			var k: float = Tune.SOFT if g.map.sand and sunk(c, b) else 1.0
+			if b.armor:
+				if c.list[-1].armor:   # выше мягкого не осталось — броня лопается
+					for q in c.list:
+						q.armor = false
+					g.snd.play("boom", absf(c.x - g.pos.x))
+				else:
+					k = 0.4 if g.form.kind == "drill" else Tune.ARMOR
+			if b.k == 5 and shielded:
+				k = 0.0
+				g.shield_hit(near)
+			b.hp -= dmg / g.wrath.wall() * k
 			if b.hp <= 0:
 				drop(c, i, part)
 			else:
 				held += 1
-				if g.up("acid") > 0 and part > 0.8:
+				if g.up("acid") > 0 and k > 0.9 and part > 0.8:
 					b.acid = g.power() * 0.6
 					c.still = false
 				g.chip(near.x, near.y, b.k)
@@ -210,6 +287,22 @@ func draw(ci: CanvasItem, left: float, right: float) -> void:
 				# контейнер: рёбра вместо окон
 				for k in 5:
 					ci.draw_rect(Rect2(x + 4 + k * 4.6, y + 4, 1.6, BH - 10), wall.darkened(0.3))
+			if b.armor:
+				# стальной лист с заклёпками
+				ci.draw_rect(Rect2(x + 1.5, y + 1.5, BW - 3, BH - 3), Color("#8c93a8").lightened(0.4) if hot else Color("#6d7389"))
+				ci.draw_line(Vector2(x + 3, y + BH - 5), Vector2(x + BW - 3, y + 4), Color("#8c93a8"), 3)
+				for q in [Vector2(5, 5), Vector2(BW - 5, 5), Vector2(5, BH - 5), Vector2(BW - 5, BH - 5)]:
+					ci.draw_circle(Vector2(x, y) + q, 1.6, Color("#c9cee0"))
+				continue
+			if b.bell:
+				var glow := 0.5 + 0.5 * sin(g.now * 6 + c.x)
+				ci.draw_circle(Vector2(c.x, y + BH / 2), 22 + 8 * glow, Color(1, 1, 1, 0.22))
+				ci.draw_rect(Rect2(x + 1.5, y + 1.5, BW - 3, BH - 2), Color("#ffe9a8").lerp(Color.WHITE, glow))
+				ci.draw_colored_polygon(PackedVector2Array([Vector2(c.x, y + 3), Vector2(c.x + 8, y + 12), Vector2(c.x, y + 21), Vector2(c.x - 8, y + 12)]), Color("#ed8fb4"))
+				continue
+			if g.map.has("bells"):
+				# грань кристалла
+				ci.draw_colored_polygon(PackedVector2Array([Vector2(x + 2, y + 2), Vector2(x + BW - 2, y + 2), Vector2(x + 2, y + BH - 5)]), wall.lightened(0.28))
 			for k in 0 if g.map.sand and b.k == 0 else 2:
 				var on: bool = b.win != k
 				ci.draw_rect(Rect2(x + 5 + k * 11, y + 6, 7, 9), info.win if on else wall.darkened(0.45))
