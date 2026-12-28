@@ -22,6 +22,7 @@ func _process(_dt: float) -> bool:
 	frame += 1
 	if frame == 2:
 		game.meta.tut = 1
+		game.meta.act = 1
 		game.begin()
 		check(game.running, "забег стартовал")
 		check(game.enemies.size() > 0, "враги созданы")

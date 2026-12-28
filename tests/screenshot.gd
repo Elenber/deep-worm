@@ -21,6 +21,7 @@ func _process(_dt: float) -> bool:
 	if frame == 10:
 		shot("1_menu")
 		game.meta.tut = 1
+		game.meta.act = 1
 		game.begin()
 	if frame > 10:
 		var t := frame * 0.03

@@ -15,6 +15,7 @@ func check(cond: bool, what: String) -> void:
 
 ## Бой с комбайном на пустой арене. Возвращает босса в нужной фазе.
 func arena(st: String) -> Dictionary:
+	game.meta.act = 1
 	game.begin()
 	game.layer = 3
 	game.start_layer()

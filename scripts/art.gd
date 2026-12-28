@@ -4,9 +4,13 @@ extends RefCounted
 
 const DIR := "res://assets/art/"
 
+## У сплавов своих картинок пока нет: берём основу, а цветное кольцо рисует игра.
+const LIKE := {"seg_swarm": "seg_rocket", "seg_reactor": "seg_gen", "seg_rail": "seg_gun", "seg_living": "seg_armor"}
+
 static var cache := {}
 
 static func tex(name: String) -> CanvasTexture:
+	name = LIKE.get(name, name)
 	if cache.has(name):
 		return cache[name]
 	var found: CanvasTexture = null

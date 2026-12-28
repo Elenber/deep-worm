@@ -52,6 +52,7 @@ func fire(i: int) -> Array:
 func weld_checks() -> void:
 	game.set_process(false)
 	game.meta.tut = 1
+	game.meta.act = 1
 	game.begin()
 	# клики на линьке
 	body(["gun", "gen", "gun", "gun", "armor"])
@@ -126,6 +127,7 @@ func weld_checks() -> void:
 	q.fy = game.worm.y
 	game.update(0.001)
 	check(kinds() == ["Г", "П+"] and near(game.worm.segs[1].max, 45), "подобранный сегмент остался сваренным")
+	game.meta.act = 1
 	game.begin()
 	check(game.worm.segs.all(func(s): return s.pw == 1.0), "новый забег без сварки")
 

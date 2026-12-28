@@ -78,6 +78,22 @@ var set_back: Button
 var set_from: Control
 var note_lbl: Label
 var note_t := 0.0
+var radio_lbl: RichTextLabel   # переговоры людей, одна строка слева внизу
+var radio_t := 0.0
+var story_lbl: Label           # история в меню
+var molt_story: Label
+var over_story: Label
+var shaft_head: Label
+var shaft_box: GridContainer
+var alloys_box: GridContainer
+var alloys_head: Label
+var shards_box: GridContainer
+var smelt_box: HFlowContainer  # кнопки сплавов на линьке
+var ov_shard: Control
+var shard_title: Label
+var shard_box: GridContainer
+var shard_quit: Button
+var pause_shards: Label
 
 var strip_segs: Array = []
 var strip_tri: Array = []
@@ -156,6 +172,19 @@ func setup(g) -> void:
 	note_lbl.modulate.a = 0
 	root.add_child(note_lbl)
 
+	radio_lbl = para("")
+	radio_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	radio_lbl.add_theme_color_override("font_outline_color", BG)
+	radio_lbl.add_theme_constant_override("outline_size", 8)
+	radio_lbl.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	radio_lbl.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	radio_lbl.offset_left = 14
+	radio_lbl.offset_right = 620
+	radio_lbl.offset_top = -104
+	radio_lbl.offset_bottom = -104
+	radio_lbl.modulate.a = 0
+	root.add_child(radio_lbl)
+
 	tip_panel = PanelContainer.new()
 	tip_panel.add_theme_stylebox_override("panel", box(Color(0.1, 0.105, 0.2, 0.92), ACC, 10, [1, 1, 1, 1], 8, 14))
 	# внизу, чтобы не спорить с сообщениями и не закрывать цель на поверхности
@@ -220,14 +249,20 @@ func setup(g) -> void:
 	ov_start = sc[0]
 	var v: VBoxContainer = sc[1]
 	v.add_child(label("Глубинный змей", 28, ACC, true))
+	story_lbl = label("", 16, INK, false, true)
+	v.add_child(story_lbl)
 	about.append(para("[color=#ed629f]Цель:[/color] пройди два слоя и уничтожь [color=#ed629f]Бур-комбайн[/color] на третьем. Его днище открывается, когда бур застревает, — бей точно снизу."))
 	about.append(para("[color=#a6ed91]Мышь[/color] — куда плыть, [color=#a6ed91]ЛКМ или Shift[/color] — рывок, [color=#a6ed91]Esc[/color] — пауза."))
 	about.append(para("[color=#a6ed91]Под землёй[/color] остываешь и неуязвим для пуль. [color=#a6ed91]На поверхности[/color] турели стреляют, но червь греется. [color=#a6ed91]Базы[/color] бей снизу, под меткой."))
 	for p in about:
 		v.add_child(p)
 	about.append(null)
-	about[3] = para("Ты — древний механический червь. Люди построили над тобой базы и бурят всё глубже. Поднимись и уничтожь их [color=#ed629f]Бур-комбайн[/color].")
+	about[3] = para("Ты — древний червь, сторож глубины. Люди построили наверху базы и бурят всё ниже. Поднимись и уничтожь их [color=#ed629f]Бур-комбайн[/color], пока он не разбудил того, кто спит.")
 	v.add_child(about[3])
+	shaft_head = label("Ствол", 16, INK, true)
+	v.add_child(shaft_head)
+	shaft_box = picks_grid()
+	v.add_child(shaft_box)
 	heads_head = label("Голова", 16, INK, true)
 	v.add_child(heads_head)
 	heads_box = picks_grid()
@@ -236,7 +271,7 @@ func setup(g) -> void:
 	row.add_theme_constant_override("separation", 12)
 	v.add_child(row)
 	start_btn = main_button("Начать забег")
-	start_btn.pressed.connect(func(): game.begin())
+	start_btn.pressed.connect(start_run)
 	row.add_child(start_btn)
 	mods_btn = side_button("Модули")
 	mods_btn.pressed.connect(show_mods)
@@ -255,10 +290,18 @@ func setup(g) -> void:
 	var su := overlay(root)
 	ov_mods = su[0]
 	v = su[1]
-	v.add_child(label("Модули", 28, ACC, true))
-	v.add_child(label("Открытые модули попадаются на линьке. Жетоны ядра даются за зачищенные слои, элиту и босса, открытое сохраняется.", 14, DIM, false, true))
+	v.add_child(label("Память ядра", 28, ACC, true))
+	v.add_child(label("Здесь за жетоны ядра открываются новые варианты сборки. Жетоны даются за зачищенные слои, элиту и босса, открытое сохраняется.", 14, DIM, false, true))
+	v.add_child(label("Модули: попадаются на линьке", 16, INK, true))
 	unlocks_box = picks_grid()
 	v.add_child(unlocks_box)
+	v.add_child(label("Осколки руин: один на выбор в начале забега и ещё один за элитную базу", 16, INK, true))
+	shards_box = picks_grid()
+	v.add_child(shards_box)
+	alloys_head = label("", 16, INK, true)
+	v.add_child(alloys_head)
+	alloys_box = picks_grid()
+	v.add_child(alloys_box)
 	var back := main_button("Назад")
 	back.pressed.connect(show_menu)
 	v.add_child(back)
@@ -267,6 +310,8 @@ func setup(g) -> void:
 	ov_molt = sm[0]
 	v = sm[1]
 	v.add_child(label("Линька", 28, ACC, true))
+	molt_story = label("", 15, ACC, false, true)
+	v.add_child(molt_story)
 	guide_box = PanelContainer.new()
 	guide_box.add_theme_stylebox_override("panel", box(Color("#2b3152"), ACC, 10, [2, 2, 2, 2], 8, 14))
 	guide_lbl = label("", 15, INK, false, true)
@@ -284,6 +329,10 @@ func setup(g) -> void:
 	v.add_child(body_box)
 	weld_lbl = label("", 13, GOLD, false, true)
 	v.add_child(weld_lbl)
+	smelt_box = HFlowContainer.new()
+	smelt_box.add_theme_constant_override("h_separation", 6)
+	smelt_box.add_theme_constant_override("v_separation", 6)
+	v.add_child(smelt_box)
 	synergy_lbl = label("", 13, DIM, false, true)
 	# место под подсказку занято заранее, чтобы окно не прыгало под курсором
 	synergy_lbl.custom_minimum_size.y = 54
@@ -300,6 +349,8 @@ func setup(g) -> void:
 	v = so[1]
 	over_title = label("Червь уничтожен", 28, ACC, true)
 	v.add_child(over_title)
+	over_story = label("", 17, INK, false, true)
+	v.add_child(over_story)
 	over_track = HBoxContainer.new()
 	over_track.add_theme_constant_override("separation", 8)
 	v.add_child(over_track)
@@ -314,7 +365,7 @@ func setup(g) -> void:
 	row.add_theme_constant_override("separation", 12)
 	v.add_child(row)
 	again_btn = main_button("Ещё забег")
-	again_btn.pressed.connect(func(): game.begin())
+	again_btn.pressed.connect(start_run)
 	row.add_child(again_btn)
 	var home := side_button("В меню")
 	home.pressed.connect(show_menu)
@@ -334,11 +385,13 @@ func setup(g) -> void:
 	skip_btn.pressed.connect(func(): game.skip_tutorial())
 	v.add_child(skip_btn)
 	var anew := side_button("Начать забег заново")
-	anew.pressed.connect(func(): game.begin())
+	anew.pressed.connect(start_run)
 	v.add_child(anew)
 	var quit_run := side_button("Выйти в меню")
 	quit_run.pressed.connect(func(): game.leave_run())
 	v.add_child(quit_run)
+	pause_shards = label("", 14, ACC, false, true)
+	v.add_child(pause_shards)
 	v.add_child(label("Жетоны за зачищенные слои уже сохранены. Сам забег при выходе не сохраняется. F11 — полный экран.", 13, DIM, false, true))
 
 	var se := overlay(root, 620)
@@ -351,6 +404,19 @@ func setup(g) -> void:
 	set_back = main_button("Готово")
 	set_back.pressed.connect(close_settings)
 	v.add_child(set_back)
+
+	var sh := overlay(root)
+	ov_shard = sh[0]
+	v = sh[1]
+	shard_title = label("", 28, ACC, true)
+	v.add_child(shard_title)
+	v.add_child(label("Осколок даёт особое правило до конца забега. Выбери один.", 15, DIM, false, true))
+	shard_box = picks_grid()
+	shard_box.columns = 2
+	v.add_child(shard_box)
+	shard_quit = side_button("Назад")
+	shard_quit.pressed.connect(shard_back)
+	v.add_child(shard_quit)
 
 	set_tokens(int(game.meta.tokens))
 	set_layer_text("1")
@@ -370,6 +436,10 @@ func _process(delta: float) -> void:
 	if note_t > 0:
 		note_t -= delta
 		note_lbl.modulate.a = clampf(note_t * 3, 0, 1)
+	if radio_t > 0:
+		radio_t -= delta
+		# карточка урока и подсказки важнее болтовни
+		radio_lbl.modulate.a = 0.0 if tip_panel.visible or not game.running else clampf(radio_t * 2, 0, 1)
 	if msg_t > 0:
 		msg_t -= delta
 		if msg_t <= 0:
@@ -386,6 +456,11 @@ func note(t: String, col := ACC) -> void:
 	note_lbl.text = t
 	note_lbl.add_theme_color_override("font_color", col)
 	note_t = 2.2
+
+func radio(t: String) -> void:
+	var cut := t.find(":")
+	radio_lbl.text = "[color=#ed629f]%s[/color]%s" % [t.left(cut + 1), t.substr(cut + 1)]
+	radio_t = 5.0
 
 ## Карточка урока внизу экрана. icon: move, hold — мышь; ok — галочка; warn — опасность.
 func show_card(title: String, t: String, icon: String, n := 0, of := 0, bar := "") -> void:
@@ -471,7 +546,7 @@ func update_hud(w: Dictionary, tri: Array) -> void:
 	seg_strip.queue_redraw()
 
 func hide_overlays() -> void:
-	for o in [ov_start, ov_molt, ov_over, ov_pause, ov_mods, ov_set]:
+	for o in [ov_start, ov_molt, ov_over, ov_pause, ov_mods, ov_set, ov_shard]:
 		o.visible = false
 
 func show_menu() -> void:
@@ -490,8 +565,42 @@ func show_mods() -> void:
 func show_pause(on: bool) -> void:
 	ov_pause.visible = on
 	skip_btn.visible = game.tutor.on
+	pause_shards.visible = not game.shards.is_empty()
+	pause_shards.text = "\n".join(PackedStringArray(game.shards.map(func(k): return "%s: %s" % [Data.SHARDS[k].n, Data.SHARDS[k].d])))
 	if on:
 		resume_btn.grab_focus()
+
+## Забег начинается с выбора осколка; в обучении его нет.
+func start_run() -> void:
+	game.shards = []
+	var offer: Array = game.shard_offer() if game.meta.tut else []
+	if offer.is_empty():
+		game.begin()
+		return
+	show_shards(offer, "Что вспомнить перед забегом", func(k): game.begin(k), true)
+
+func show_shards(offer: Array, title: String, done: Callable, can_quit := false) -> void:
+	shard_title.text = title
+	shard_quit.visible = can_quit
+	clear(shard_box)
+	for k in offer:
+		var s: Dictionary = Data.SHARDS[k]
+		var b := pick_button(s.n, s.d, "", ACC)
+		b.custom_minimum_size.x = 375
+		b.pressed.connect(func():
+			ov_shard.visible = false
+			game.snd.play("install")
+			done.call(k))
+		shard_box.add_child(b)
+	ov_shard.visible = true
+	shard_box.get_child(0).grab_focus()
+
+func shard_back() -> void:
+	if not shard_quit.visible:
+		return
+	ov_shard.visible = false
+	if not ov_pause.visible:
+		show_menu()
 
 func menu_art() -> void:
 	if ov_start.has_node("Art") or Art.tex("menu") == null:
@@ -519,13 +628,15 @@ func show_over(win: bool, r: Dictionary) -> void:
 	over_title.text = "Победа! Бур-комбайн уничтожен" if win else "Червь уничтожен"
 	over_title.add_theme_color_override("font_color", ACC if win else RED)
 
+	over_story.text = r.get("story", "")
+	over_story.visible = over_story.text != ""
 	clear(over_track)
-	for i in range(1, Data.RUN_LAYERS + 1):
-		var name := "Комбайн" if i == Data.RUN_LAYERS else "Слой %d" % i
+	for i in range(1, game.run_layers + 1):
+		var name := "Комбайн" if i == game.run_layers else "Слой %d" % i
 		var done: bool = win or i < game.layer
 		var here: bool = not win and i == game.layer
 		var state := "пройден" if done else ("ты здесь" if here else "впереди")
-		if done and i == Data.RUN_LAYERS:
+		if done and i == game.run_layers:
 			state = "повержен"
 		over_track.add_child(tile(name, state, ACC if done else (RED if here else DIM), "", ACC if done else (RED if here else PANEL_EDGE)))
 
@@ -541,7 +652,8 @@ func show_over(win: bool, r: Dictionary) -> void:
 	over_tiles.add_child(tile("Жетоны", "+%d" % game.run_tokens, ACC, "всего %d" % int(game.meta.tokens)))
 
 	over_text.text = "Попробуй пройти другой головой или собрать новую связку." if win else "Совет: " + ADVICE.get(r.by, ADVICE["огонь врагов"])
-	over_goal.text = next_goal()
+	var news: String = r.get("news", "")
+	over_goal.text = (news + "\n" if news != "" else "") + next_goal()
 	ov_over.visible = true
 	again_btn.grab_focus()
 
@@ -557,11 +669,16 @@ func next_goal() -> String:
 			cost = Data.HEADS[k].cost
 			name = "голова «%s»" % Data.HEADS[k].n
 	for k in Data.MODS:
-		if not game.has_mod(k) and Data.MODS[k].cost < cost:
+		var mix: bool = Data.MODS[k].has("mix")
+		if not game.has_mod(k) and Data.MODS[k].cost < cost and (not mix or int(game.meta.act) >= 2):
 			cost = Data.MODS[k].cost
-			name = "модуль «%s»" % Data.MODS[k].n
+			name = ("сплав «%s»" if mix else "модуль «%s»") % Data.MODS[k].n
+	for k in Data.SHARDS:
+		if not game.meta.shards.has(k) and Data.SHARDS[k].cost < cost:
+			cost = Data.SHARDS[k].cost
+			name = "осколок «%s»" % Data.SHARDS[k].n
 	if name == "":
-		return "Все головы и модули открыты."
+		return "Всё, что есть в этой версии, открыто."
 	var lack: int = cost - int(game.meta.tokens)
 	return "В меню можно открыть: %s." % name if lack <= 0 else "Следующая цель: %s, не хватает жетонов: %d." % [name, lack]
 
@@ -659,6 +776,8 @@ func choice(name: String, names: Array, now: int, done: Callable) -> HBoxContain
 func show_molt(opts: Array, routes: Array) -> void:
 	picked = false
 	skip_ok = false
+	var lines: Array = Story.MOLT["shaft" if game.shaft != "" else "main"]
+	molt_story.text = lines[clampi(game.layer - 1, 0, lines.size() - 1)]
 	molt_warn.visible = false
 	pick_sel = null
 	swap_sel = null
@@ -684,8 +803,25 @@ func render_menu() -> void:
 	var novice: bool = not game.meta.tut
 	for i in about.size():
 		about[i].visible = novice == (i == 3)
-	for c in [heads_head, heads_box, mods_btn]:
+	for c in [heads_head, heads_box, mods_btn, story_lbl]:
 		c.visible = not novice
+	var act := int(game.meta.act)
+	story_lbl.text = Story.MENU[clampi(act, 1, 3)]
+	# во втором акте правила уже известны, место занимает выбор ствола
+	if act >= 2:
+		about[0].visible = false
+		about[2].visible = false
+	shaft_head.visible = act >= 2 and not novice
+	shaft_box.visible = shaft_head.visible
+	shaft_head.text = "Ствол: закрыто %d из %d" % [game.meta.closed.size(), Data.SHAFTS.size()]
+	clear(shaft_box)
+	for k in Data.SHAFTS:
+		var s: Dictionary = Data.SHAFTS[k]
+		var b := pick_button(s.n, s.d, "Закрыт" if game.meta.closed.has(k) else "", INK, game.shaft_choice() == k)
+		b.pressed.connect(func():
+			game.pick_shaft = k
+			render_menu())
+		shaft_box.add_child(b)
 	start_btn.text = "Начать погружение" if novice else "Начать забег"
 	teach_btn.text = "Я уже умею играть" if novice else "Обучение"
 	set_tokens(int(game.meta.tokens))
@@ -705,24 +841,42 @@ func render_menu() -> void:
 			game.head_kind = k
 			render_menu())
 		heads_box.add_child(b)
-	var opened := Data.MODS.keys().filter(func(k): return game.has_mod(k)).size()
-	mods_btn.text = "Модули: %d из %d" % [opened, Data.MODS.size()]
 	clear(unlocks_box)
+	clear(alloys_box)
+	clear(shards_box)
+	var opened := 0
 	for k in Data.MODS:
 		var m: Dictionary = Data.MODS[k]
+		var mix: bool = m.has("mix")
 		var own: bool = game.has_mod(k)
-		var b := pick_button(m.n, m.d, "" if own else price(m.cost), m.c, false, not own, "seg_" + k)
-		if own:
-			b.focus_mode = Control.FOCUS_NONE
-		b.pressed.connect(func():
-			if game.has_mod(k) or int(game.meta.tokens) < m.cost:
-				return
-			game.meta.tokens = int(game.meta.tokens) - m.cost
-			game.meta.mods[k] = 1
-			game.snd.play("unlock")
-			game.save_meta()
-			render_menu())
-		unlocks_box.add_child(b)
+		opened += int(own)
+		var title: String = m.n
+		if mix:
+			title += " = %s + %s" % [Data.MODS[m.mix[0]].n, Data.MODS[m.mix[1]].n]
+		var b := buy_button(title, m.d, own, m.cost, m.c, "seg_" + k, game.meta.mods, k)
+		b.disabled = mix and act < 2
+		(alloys_box if mix else unlocks_box).add_child(b)
+	for k in Data.SHARDS:
+		var s: Dictionary = Data.SHARDS[k]
+		var own: bool = game.meta.shards.has(k)
+		opened += int(own)
+		shards_box.add_child(buy_button(s.n, s.d, own, s.cost, ACC, "", game.meta.shards, k))
+	alloys_head.text = "Сплавы: выплавляются на линьке из двух разных модулей" if act >= 2 else "Сплавы: откроются после победы над Бур-комбайном"
+	mods_btn.text = "Память ядра: %d из %d" % [opened, Data.MODS.size() + Data.SHARDS.size()]
+
+func buy_button(title: String, desc: String, own: bool, cost: int, col: Color, icon: String, into: Dictionary, k: String) -> Button:
+	var b := pick_button(title, desc, "" if own else price(cost), col, false, not own, icon)
+	if own:
+		b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(func():
+		if into.has(k) or int(game.meta.tokens) < cost:
+			return
+		game.meta.tokens = int(game.meta.tokens) - cost
+		into[k] = 1
+		game.snd.play("unlock")
+		game.save_meta()
+		render_menu())
+	return b
 
 
 func price(cost: int) -> String:
@@ -842,6 +996,22 @@ func render_body() -> void:
 		hint_slot(b, -1)
 		body_box.add_child(b)
 	weld_lbl.text = weld_hint()
+	clear(smelt_box)
+	for p in game.alloy_pairs():
+		var m: Dictionary = Data.MODS[p[0]]
+		var b := side_button("Сплавить «%s»: %s + %s" % [m.n, Data.MODS[segs[p[1]].t].n, Data.MODS[segs[p[2]].t].n])
+		b.add_theme_font_size_override("font_size", 13)
+		b.add_theme_color_override("font_color", m.c)
+		var tell := func(): synergy_lbl.text = "%s Два модуля станут одним, это сварка этой линьки. Отменить нельзя." % m.d
+		b.mouse_entered.connect(tell)
+		b.focus_entered.connect(tell)
+		b.mouse_exited.connect(preview_off)
+		b.pressed.connect(func():
+			if game.smelt(p[0], p[1], p[2]):
+				game.snd.play("weld")
+				swap_sel = null
+				render_body())
+		smelt_box.add_child(b)
 	preview_off()
 
 func weld_hint() -> String:
@@ -905,6 +1075,8 @@ func _draw_strip() -> void:
 		var pic := Art.tex("seg_" + s.t)
 		if pic == null:
 			seg_strip.draw_circle(c, 15, m.c)
+		if m.has("mix"):
+			seg_strip.draw_arc(c, 16, 0, TAU, 24, m.c, 3)
 		if s.pw > 1.0:
 			seg_strip.draw_arc(c, 15, 0, TAU, 24, Color.WHITE, 2)
 		if pic == null:
@@ -1036,7 +1208,7 @@ func pick_style(sel: bool) -> StyleBoxFlat:
 
 func pick_button(title: String, desc: String, cost := "", col := INK, sel := false, locked := false, icon := "") -> Button:
 	var b := tap(Button.new())
-	b.custom_minimum_size = Vector2(248, 44)
+	b.custom_minimum_size = Vector2(244, 44)
 	b.size_flags_vertical = Control.SIZE_FILL
 	b.text = ""
 	b.add_theme_stylebox_override("normal", pick_style(sel))

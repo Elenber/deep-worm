@@ -25,6 +25,7 @@ func _process(_dt: float) -> bool:
 	game.mouse_override = Vector2(640, 500)
 	game.meta.tut = 1
 	game.meta.opts = {"sfx": 0.8, "amb": 0.6, "shake": 1.0, "pop": 1}
+	game.meta.act = 1
 	game.begin()
 	for k in game.snd.MIX:
 		check(not game.snd.takes[k].is_empty(), "есть звук " + k)
