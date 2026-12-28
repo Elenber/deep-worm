@@ -137,6 +137,63 @@ func run() -> void:
 	game.ask()
 	check(not game.choosing and game.picks == 0, "когда брать нечего, игра не встаёт")
 
+	# форма: выбор на своём уровне, развитие позже
+	fresh()
+	game.level = Tune.FORM_AT - 1; game.picks = 1; game.ask()
+	check(not game.form_offer(), "до срока форму не предлагают")
+	game.take(0)
+	game.level = Tune.FORM_AT; game.picks = 1; game.ask()
+	check(game.form_offer() and game.offer.size() == 3 and not game.hud.reroll.visible, "предложены три формы")
+	var r0: float = game.bite_r()
+	game.take(game.offer.find("gullet"))
+	check(game.form.kind == "gullet" and game.bite_r() > r0 * 1.3, "Глотка кусает шире")
+	game.level = Tune.PATH_AT; game.picks = 1; game.ask()
+	check(game.offer == ["abyss", "frenzy"], "форма развивается двумя путями")
+	game.take(1)
+	for i in Tune.FRENZY_AT: game.form.ate_floor()
+	check(game.form.frenzy > 0 and game.bite_r() > r0 * 1.9, "Безумие наступило")
+	game.form.path = "abyss"
+	game.foes = []
+	game.add_foe("mob", game.pos.x + 150, game.pos.y)
+	game.air = true; game.form.pull_cd = 0.0
+	game.form.step(0.01, false)
+	check(game.foes.is_empty(), "Бездна втянула человека")
+
+	fresh()
+	game.form.kind = "drill"
+	var hc: Dictionary = game.city.cols[2]
+	var tall: int = hc.list.size()
+	var whole: float = hc.list[0].hp
+	game.air = false; game.pos = Vector2(hc.x, game.line_at(hc.x) + 60)
+	game.form.step(0.01, false)
+	check(hc.list.size() < tall or hc.list[0].hp < whole, "Бур грызёт дом из-под земли")
+	game.form.take("brood")
+	check(game.form.kids.size() == 2, "Выводок вылупился")
+	var gone: float = game.city.gone
+	for i in 900:
+		game.clock += 1.0 / 60.0
+		for k in game.form.kids: game.form.crawl(k, 1.0 / 60.0)
+	check(game.city.gone > gone, "малыши едят дома сами")
+	game.town = 1; game.enter_town()
+	check(game.form.kids.size() == 2 and game.form.kids[0].p.distance_to(game.pos) < 200, "малыши переползли в новый город")
+
+	fresh()
+	game.form.kind = "ram"
+	game.air = false
+	for i in 90: game.form.step(1.0 / 60.0, true)
+	check(game.form.charge == 1.0 and game.form.slam_power() == 4.0, "Таран накопил удар")
+	game.form.dashed()
+	game.safe = 0.0
+	t = game.hp
+	game.wound(10.0, game.pos)
+	check(game.hp == t, "в рывке Таран неуязвим")
+	game.form.path = "shock"
+	game.later = []
+	game.form.landed(500.0)
+	check(game.later.size() == 8, "Обвал пустил волны")
+	game.begin()
+	check(game.form.kind == "" and game.form.kids.is_empty(), "новый заход — форма заново")
+
 	# злость, орава и охотники
 	fresh()
 	game.wrath.step(0.01)
@@ -182,12 +239,13 @@ func run() -> void:
 	# город съеден — следующий в том же заходе
 	fresh()
 	game.perks = {"teeth": 2}
+	game.form.kind = "ram"
 	game.mass = 1000.0
 	game.city.gone = game.city.total * 0.95
 	steps(1)
 	check(game.running and game.moving > 0 and int(game.save.wins["0"]) == 1, "город съеден, заход продолжается")
 	steps(200)
-	check(game.running and game.town == 1 and game.map.sand and game.up("teeth") == 2, "переполз в порт со способностями")
+	check(game.running and game.town == 1 and game.map.sand and game.up("teeth") == 2 and game.form.kind == "ram", "переполз в порт со способностями")
 	check(game.port_open(), "порт открыт и из логова")
 	game.city.gone = game.city.total * 0.95
 	steps(1)
@@ -244,7 +302,12 @@ func run() -> void:
 			game.hp = maxf(game.hp, 60.0)
 		game.boost_override = i % 40 < 30
 		steps(1)
-	check(game.clock > 25 or not game.running, "полный набор не ломает заход")
+		if i % 300 == 0:
+			var f2: String = Tune.FORMS.keys()[i / 300 % 3]
+			game.form.kind = f2
+			game.form.path = ""
+			game.form.take(Tune.FORMS[f2].paths[i / 900])
+	check(game.clock > 25 or not game.running, "полный набор и все формы не ломают заход")
 	game.running = false
 	game.hud.show_den()
 
@@ -296,7 +359,11 @@ func run() -> void:
 		game.ask()
 		await process_frame
 		await process_frame
-		check(view.encloses(game.hud.choice_row.get_global_rect()) and view.encloses(game.hud.reroll.get_global_rect()), "выбор помещается: %s" % size)
+		game.level = Tune.FORM_AT
+		game.ask()
+		await process_frame
+		await process_frame
+		check(game.form_offer() and view.encloses(game.hud.choice_row.get_global_rect()) and view.encloses(game.hud.choice_title.get_global_rect()), "выбор формы помещается: %s" % size)
 		game.finish()
 	print("Готово, ошибок: %d" % bad)
 	quit(1 if bad else 0)

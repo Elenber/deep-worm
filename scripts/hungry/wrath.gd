@@ -36,7 +36,7 @@ func tough() -> float:
 	return 1.0 + anger * Tune.ANGER_HP
 
 func step(dt: float) -> void:
-	anger = base + g.city.share() * Tune.ANGER_CITY + g.town_time / Tune.ANGER_TIME
+	anger = base + g.city.share() * Tune.ANGER_CITY + g.town_time / Tune.ANGER_TIME + maxf(0.0, g.clock - Tune.ANGER_LATE) / Tune.ANGER_LATE_TIME
 	if int(anger) > star:
 		star = int(anger)
 		if star < Tune.ANGER_SAY.size():

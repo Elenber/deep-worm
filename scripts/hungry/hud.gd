@@ -256,26 +256,27 @@ func show_choice() -> void:
 		c.queue_free()
 	if not g.choosing:
 		return
-	choice_t = 0.45
-	choice_title.text = "Уровень %d" % (g.level - g.picks + 1)
+	choice_t = 0.9 if g.form_offer() else 0.45
+	var big: bool = g.form_offer()
+	choice_title.text = ("Выбери форму" if g.form.kind == "" else "%s: как расти дальше?" % Tune.FORMS[g.form.kind].n) if big else "Уровень %d" % (g.level - g.picks + 1)
 	for i in g.offer.size():
 		var k: String = g.offer[i]
-		var u: Dictionary = Tune.UPS[k]
+		var u: Dictionary = g.form.info(k) if big else Tune.UPS[k]
 		var b := button("", 16)
-		b.custom_minimum_size = Vector2(290, 270)
+		b.custom_minimum_size = Vector2(300, 340) if big else Vector2(290, 270)
 		b.focus_mode = Control.FOCUS_NONE
-		if u.has("new"):
+		if big or u.has("new"):
 			b.add_theme_stylebox_override("normal", style(Color("#2d3258"), Color("#ffd58a")))
 		b.pressed.connect(func(): if choice_t <= 0: g.take(i))
 		var v := column(b)
-		v.add_child(picture(u.art, 84))
+		v.add_child(picture(u.art, 120 if big else 84))
 		v.add_child(text(u.n, 24, INK))
 		v.add_child(plain(u.d, 18))
 		var lvl: int = g.up(k)
-		v.add_child(text("новая способность" if u.has("new") else "●".repeat(lvl) + "○".repeat(u.max - lvl), 16, Color("#ffd58a") if u.has("new") else ACC))
+		v.add_child(text(u.where if big else "новая способность" if u.has("new") else "●".repeat(lvl) + "○".repeat(u.max - lvl), 16, Color("#ffd58a") if big or u.has("new") else ACC))
 		v.add_child(text(str(i + 1), 15, DIM))
 		choice_row.add_child(b)
-	reroll.visible = g.swaps > 0
+	reroll.visible = g.swaps > 0 and not big
 	reroll.text = "Другие три (R): осталось %d" % g.swaps
 
 func refresh() -> void:
@@ -315,6 +316,7 @@ func show_den() -> void:
 	refresh()
 
 func show_run() -> void:
+	choice.visible = false
 	menu.visible = false
 	den.visible = false
 	pause.visible = false
@@ -341,7 +343,9 @@ func tick(dt: float) -> void:
 	if not run.visible:
 		return
 	tip.text = ""
-	if int(g.save.runs) <= 2:
+	if g.form.tip_t > 0:
+		tip.text = g.form.info(g.form.path if g.form.path != "" else g.form.kind).tip
+	elif int(g.save.runs) <= 2:
 		if g.clock < 7:
 			tip.text = "Разгонись под землёй и вылети под домом: держи левую кнопку мыши"
 		elif g.clock < 16:
@@ -368,7 +372,7 @@ func draw_bar() -> void:
 	var n: int = g.stage
 	bar.draw_rect(Rect2(x - 4, 48, wd + 8, 14), BG)
 	bar.draw_rect(Rect2(x, 51, wd * clampf(g.xp / g.need(), 0, 1), 8), Color("#ffd58a"))
-	put("Уровень %d · %s" % [g.level, Tune.NAMES[n]], x, 82, wd, 17, INK)
+	put("Уровень %d · %s%s" % [g.level, Tune.NAMES[n], " · " + g.form.title() if g.form.kind != "" else ""], x, 82, wd, 17, INK)
 	var ev: String = g.events.label()
 	if ev != "":
 		put(ev, x, 106, wd, 18, Color("#ffd58a"))
