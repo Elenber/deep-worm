@@ -32,9 +32,13 @@ func run() -> void:
 	await process_frame
 	await process_frame
 	game.set_process(false)
-	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "mute": 1}
-	game.apply_mute()
-	game.hud.show_den()
+	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "set": {"sfx": 0.0, "amb": 0.0}}
+	game.apply_opts()
+	check(game.hud.menu.main.visible and not game.hud.den.visible, "игра открывается с меню")
+	game.hud.menu.open_main()
+	check(not game.hud.menu.play.visible, "без сохранения предлагается только новая игра")
+	game.hud.menu.ask_new()
+	check(game.hud.den.visible and not game.hud.menu.visible, "новая игра без лишнего вопроса")
 	check(game.hud.how.visible and not game.hud.den_box.visible, "новичок видит правила, а не магазин")
 	game.aim_override = Vector2(3000, 900)
 	game.boost_override = false
@@ -248,15 +252,45 @@ func run() -> void:
 	var f := FileAccess.open(game.SAVE, FileAccess.WRITE)
 	f.store_string('{"best":0.9,"won":1,"food":438,"runs":6,"mute":1,"ups":{"teeth":4}}')
 	f.close()
-	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "mute": 1}
+	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "set": {"sfx": 0.0, "amb": 0.0}}
 	game.load_save()
 	check(game.port_open() and absf(game.best(0) - 0.9) < 0.01 and int(game.save.food) == 438 and not game.save.has("ups"), "старое сохранение подхвачено")
+	check(game.opt("sfx") == 0.0 and not game.save.has("mute"), "выключенный звук перенёсся в настройки")
+
+	# меню, настройки, новая игра
+	game.set_opt("shake", 0)
+	game.hud.menu.open_main()
+	check(game.hud.menu.play.visible, "с сохранением есть «Продолжить»")
+	game.hud.menu.ask_new()
+	check(game.hud.menu.sure.visible and int(game.save.food) == 438, "перед сбросом спрашивает")
+	game.hud.menu.back()
+	check(game.hud.menu.main.visible and int(game.save.runs) == 6, "отказ ничего не стирает")
+	game.hud.menu.ask_new()
+	game.hud.menu.start_new()
+	check(int(game.save.food) == 0 and not game.port_open() and game.opt("shake") == 0, "новая игра стёрла прогресс, настройки целы")
+	check(FileAccess.file_exists("user://hungry_old.json"), "прежнее сохранение отложено")
+	game.begin()
+	game.paused = true
+	game.hud.show_pause(true)
+	game.hud.menu.open_opts(true)
+	game.hud.menu.back()
+	check(game.hud.pause.visible and not game.hud.menu.visible and game.running, "из настроек вернулся в паузу")
+	game.finish()
 	for size in [Vector2i(960, 540), Vector2i(1024, 768), Vector2i(1920, 1080), Vector2i(2560, 1080)]:
 		root.size = size
 		await process_frame
 		await process_frame
 		var view := Rect2(Vector2.ZERO, root.get_visible_rect().size).grow(1)
 		check(view.encloses(game.hud.go.get_global_rect()) and view.encloses(game.hud.title.get_global_rect()) and view.encloses(game.hud.den_box.get_global_rect()), "логово помещается: %s" % size)
+		for pg in [game.hud.menu.main, game.hud.menu.opts, game.hud.menu.sure]:
+			game.hud.menu.open_main()
+			game.hud.menu.show_page(pg)
+			await process_frame
+			await process_frame
+			var fits: bool = pg.size.is_equal_approx(root.get_visible_rect().size)
+			for c2 in pg.get_child(0).get_children() + [game.hud.pause.get_child(0).get_child(0)]:
+				fits = fits and view.encloses(c2.get_global_rect())
+			check(fits, "страница меню помещается: %s" % size)
 		game.begin()
 		game.picks = 1
 		game.ask()

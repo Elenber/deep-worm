@@ -32,13 +32,15 @@ var events
 var wrath
 var font: Font = preload("res://assets/fonts/RussoOne-Regular.ttf")
 
-var save := {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "mute": 0}
+var save := {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "set": {}}
+const OPTS := {"sfx": 0.8, "amb": 0.6, "shake": 1.0, "full": 0.0}
 var map: Dictionary = Tune.CITIES[0]   # какой город едим
 
 # ---------- вылазка ----------
 var running := false
 var paused := false
 var clock := 0.0          # время захода
+var town_from := 0        # с какого города начат заход
 var town := 0             # номер города в этом заходе
 var town_time := 0.0      # сколько едим этот город
 var hp := 100.0
@@ -117,7 +119,9 @@ func _ready() -> void:
 	add_child(cam)
 	snd = preload("res://scripts/sound.gd").new()
 	add_child(snd)
-	apply_mute()
+	apply_opts()
+	if opt("full") > 0:
+		set_full(true)
 	get_window().min_size = Vector2i(960, 540)
 	city = City.new(self)
 	events = Events.new(self)
@@ -126,11 +130,35 @@ func _ready() -> void:
 	add_child(hud)
 	reset()
 	hud.setup(self)
-	hud.show_den()
+	hud.menu.open_main()
 
-func apply_mute() -> void:
-	snd.sfx = 0.0 if save.mute else 0.8
-	snd.amb = 0.0 if save.mute else 0.6
+func opt(k: String) -> float:
+	return float(save.get("set", {}).get(k, OPTS[k]))
+
+func set_opt(k: String, v: float) -> void:
+	save.set[k] = v
+	apply_opts()
+	if k == "full":
+		set_full(v > 0)
+	store()
+
+func apply_opts() -> void:
+	snd.sfx = opt("sfx")
+	snd.amb = opt("amb")
+
+func set_full(on: bool) -> void:
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if on else DisplayServer.WINDOW_MODE_WINDOWED)
+
+func has_progress() -> bool:
+	return int(save.runs) > 0
+
+## Всё с нуля, кроме настроек. Прежнее сохранение остаётся рядом, в hungry_old.json.
+func new_game() -> void:
+	if FileAccess.file_exists(SAVE):
+		DirAccess.copy_absolute(ProjectSettings.globalize_path(SAVE), ProjectSettings.globalize_path(SAVE.replace(".json", "_old.json")))
+	save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "set": save.get("set", {})}
+	store()
+	reset()
 
 func load_save() -> void:
 	if FileAccess.file_exists(SAVE):
@@ -146,6 +174,10 @@ func load_save() -> void:
 	# прежние крупные покупки больше не действуют, корм остаётся
 	save.erase("ups")
 	save.erase("city")
+	if save.has("mute"):
+		if int(save.mute):
+			save.set = {"sfx": 0.0, "amb": 0.0}
+		save.erase("mute")
 
 func best(i: int) -> float:
 	return float(save.bests.get(str(i), 0.0))
@@ -183,7 +215,9 @@ func buy(k: String) -> bool:
 
 # ---------- уровни ----------
 func need() -> float:
-	return Tune.LEVEL * pow(Tune.LEVEL_K, level - 1)
+	if level <= Tune.LEVEL_EARLY:
+		return Tune.LEVEL + Tune.LEVEL_ADD * (level - 1)
+	return (Tune.LEVEL + Tune.LEVEL_ADD * (Tune.LEVEL_EARLY - 1)) * pow(Tune.LEVEL_K, level - Tune.LEVEL_EARLY)
 
 func perk_open(k: String) -> bool:
 	var b: String = Tune.before(k)
@@ -431,6 +465,7 @@ func add_folk(x: float, car: bool) -> void:
 	folk.append({"x": x, "dir": 1.0 if randf() < 0.5 else -1.0, "v": randf_range(28, 60), "c": [Color("#ed8fb4"), Color("#ffd58a"), Color("#a8e6f0"), Color("#f1f0e8")].pick_random(), "t": randf() * 9, "car": car})
 
 func begin(from := 0) -> void:
+	town_from = from
 	reset(from)
 	if from > 0:
 		# сразу в порт: даём уровни, которые набрал бы по дороге
@@ -512,7 +547,7 @@ func view(dt: float) -> void:
 	var z := lerpf(cam.zoom.x, zoom_want(), minf(1.0, dt * 1.6))
 	cam.zoom = Vector2(z, z)
 	cam.position = cam.position.lerp(cam_goal(), minf(1.0, dt * 6))
-	cam.offset = Vector2(randf() - 0.5, randf() - 0.5) * shake / z
+	cam.offset = Vector2(randf() - 0.5, randf() - 0.5) * shake * opt("shake") / z
 	if dirty or tex == null:
 		var image := Image.create_from_data(GW, GH, false, Image.FORMAT_R8, grid)
 		if tex == null:
@@ -997,8 +1032,13 @@ func _unhandled_key_input(e: InputEvent) -> void:
 	if not e.pressed or e.echo:
 		return
 	if e.keycode == KEY_F11:
-		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+		set_opt("full", 0 if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN else 1)
+		hud.menu.marks()
+	elif hud.menu.visible:
+		if e.keycode == KEY_ESCAPE and not hud.menu.main.visible:
+			hud.menu.back()
+	elif e.keycode == KEY_ESCAPE and hud.den.visible:
+		hud.menu.open_main()
 	elif choosing and e.keycode in [KEY_1, KEY_2, KEY_3]:
 		take(e.keycode - KEY_1)
 	elif choosing and e.keycode == KEY_R:

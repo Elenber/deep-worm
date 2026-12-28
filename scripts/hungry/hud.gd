@@ -30,7 +30,7 @@ var choice_title: Label
 var reroll: Button
 var choice_t := 0.0
 var go: Button
-var mute: Button
+var menu
 var pause: Control
 var red := 0.0
 var msg_t := 0.0
@@ -91,9 +91,9 @@ func setup(game) -> void:
 	port = button("Сразу в порт", 17)
 	port.pressed.connect(func(): g.begin(1))
 	row.add_child(port)
-	mute = button("", 16)
-	mute.pressed.connect(flip_mute)
-	row.add_child(mute)
+	var home := button("Меню", 17)
+	home.pressed.connect(func(): menu.open_main())
+	row.add_child(home)
 
 	choice = full(ColorRect.new())
 	choice.color = Color(0.08, 0.085, 0.17, 0.7)
@@ -129,13 +129,33 @@ func setup(game) -> void:
 		g.paused = false
 		show_pause(false))
 	pc.add_child(on)
+	var again := button("Начать заход заново", 18)
+	again.pressed.connect(func():
+		g.finish()
+		g.begin(g.town_from))
+	pc.add_child(again)
+	var set_b := button("Настройки", 18)
+	set_b.pressed.connect(func(): menu.open_opts(true))
+	pc.add_child(set_b)
 	var end := button("Закончить заход", 18)
 	end.pressed.connect(func():
 		show_pause(false)
 		g.paused = false
 		g.finish())
 	pc.add_child(end)
+	var home2 := button("В главное меню", 18)
+	home2.pressed.connect(func():
+		g.paused = false
+		g.finish()
+		menu.open_main())
+	pc.add_child(home2)
+	pc.add_child(text("Заход закончится, корм за него останется", 14, DIM))
 	pause.visible = false
+
+	menu = preload("res://scripts/hungry/menu.gd").new()
+	root.add_child(menu)
+	menu.setup(g, self)
+	menu.visible = false
 
 func full(c):
 	c.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -267,13 +287,6 @@ func refresh() -> void:
 		cards[k].foot.text = "●".repeat(lvl) + "○".repeat(mx - lvl) + ("" if lvl >= mx else "  %d" % g.price(k))
 		cards[k].foot.add_theme_color_override("font_color", ACC if ok or lvl >= mx else DIM)
 	purse.text = "Корм: %d" % int(g.save.food)
-	mute.text = "Звук: нет" if int(g.save.mute) else "Звук: есть"
-
-func flip_mute() -> void:
-	g.save.mute = 1 - int(g.save.mute)
-	g.apply_mute()
-	g.store()
-	refresh()
 
 func show_den() -> void:
 	run.visible = false
@@ -286,7 +299,7 @@ func show_den() -> void:
 	purse.visible = not fresh
 	result.visible = not fresh
 	port.visible = g.port_open()
-	title.text = "Прожорливый"
+	title.text = "Логово"
 	go.text = "На охоту"
 	if not fresh:
 		result.text = "Окраина: %d%%   ·   Песчаный порт: %d%%" % [roundi(g.best(0) * 100), roundi(g.best(1) * 100)]
@@ -302,6 +315,7 @@ func show_den() -> void:
 	refresh()
 
 func show_run() -> void:
+	menu.visible = false
 	den.visible = false
 	pause.visible = false
 	run.visible = true

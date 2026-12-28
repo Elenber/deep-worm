@@ -18,8 +18,8 @@ func run() -> void:
 	await process_frame
 	game.set_process(false)
 	var args := OS.get_cmdline_user_args()
-	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "mute": 1}
-	game.apply_mute()
+	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "set": {"sfx": 0.0, "amb": 0.0}}
+	game.apply_opts()
 	var from := 1 if args.size() > 1 and args[1] == "1" else 0
 	for n in int(args[0]) if args.size() > 0 else 1:
 		var t0 := Time.get_ticks_msec()
@@ -29,6 +29,7 @@ func run() -> void:
 		var goal = null
 		var steps := 0
 		var low := 1.0
+		var ten := 0.0
 		while game.running and steps < 3600 * 40:
 			steps += 1
 			while game.picks > 0 and game.running:
@@ -41,11 +42,13 @@ func run() -> void:
 			var a := Time.get_ticks_usec()
 			game.step(1.0 / 60.0)
 			worst = maxi(worst, Time.get_ticks_usec() - a)
+			if ten == 0 and game.level >= 11:
+				ten = game.clock
 			low = minf(low, game.hp / game.hp_max())
 			if steps % 3600 == 0:
 				print("  мин %d: %s %d%%, ур %d, %s, злость %.1f, здоровье %d/%d (мин %d%%), людей %d, охотников %d" % [steps / 3600, game.map.n.left(4), game.city.share() * 100, game.level, Tune.NAMES[game.stage], game.wrath.anger, game.hp, game.hp_max(), low * 100, game.foes.size(), game.wrath.hunters.size()])
 				low = 1.0
-		print("ЗАХОД %d: %d:%02d, %s %d%%, %s, ур %d, корм %d, событий %d, попаданий %d, охотников съедено %d, добили %s, шаг ср %.2f макс %.1f мс, куплено %s" % [n + 1, int(game.clock) / 60, int(game.clock) % 60, game.map.n, game.city.share() * 100, "ПОБЕДА" if game.won_now else "смерть", game.level, game.food, game.events.done, game.hits, game.killed, game.hurt_by, float(Time.get_ticks_msec() - t0) / steps, worst / 1000.0, shop()])
+		print("ЗАХОД %d: 10 уровней за %d с, всего %d:%02d, %s %d%%, %s, ур %d, корм %d, событий %d, попаданий %d, охотников съедено %d, добили %s, шаг ср %.2f макс %.1f мс, куплено %s" % [n + 1, ten, int(game.clock) / 60, int(game.clock) % 60, game.map.n, game.city.share() * 100, "ПОБЕДА" if game.won_now else "смерть", game.level, game.food, game.events.done, game.hits, game.killed, game.hurt_by, float(Time.get_ticks_msec() - t0) / steps, worst / 1000.0, shop()])
 	quit()
 
 func shop() -> Array:
