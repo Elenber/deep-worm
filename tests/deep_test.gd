@@ -21,6 +21,7 @@ func _initialize() -> void:
 func bottom(rnd := 7) -> Dictionary:
 	seed(rnd)
 	game.pick_shaft = "deep"
+	game.pick_wake = 0
 	game.begin()
 	game.layer = game.run_layers - 1
 	game.choose_route("boss")

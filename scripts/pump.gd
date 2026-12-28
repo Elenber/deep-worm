@@ -57,7 +57,7 @@ static func update(g, e: Dictionary, dt: float) -> void:
 		e.t = OPEN
 		g.pack_ground(e)
 		g.snd.play("stuck")
-		g.ui.flash(Story.STUCK[g.story_id()], 2.6)
+		g.ui.flash(Story.STUCK[g.story_id(e)], 2.6)
 		return
 	e.pulse -= dt
 	if e.pulse < WARN and e.st != "drill":

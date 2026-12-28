@@ -84,6 +84,12 @@ var story_lbl: Label           # история в меню
 var molt_story: Label
 var over_story: Label
 var shaft_head: Label
+var ov_feats: ColorRect
+var feats_box: GridContainer
+var feats_lbl: Label
+var feats_btn: Button
+var wake_row: VBoxContainer
+var over_feats: Label
 var forms_head: Label
 var forms_box: GridContainer
 var ov_fin: ColorRect
@@ -95,6 +101,7 @@ var shaft_box: GridContainer
 var alloys_box: GridContainer
 var alloys_head: Label
 var shards_box: GridContainer
+var feats_back: Button
 var smelt_box: HFlowContainer  # кнопки сплавов на линьке
 var ov_shard: Control
 var shard_title: Label
@@ -270,6 +277,9 @@ func setup(g) -> void:
 	v.add_child(shaft_head)
 	shaft_box = picks_grid()
 	v.add_child(shaft_box)
+	wake_row = VBoxContainer.new()
+	wake_row.add_theme_constant_override("separation", 2)
+	v.add_child(wake_row)
 	heads_head = label("Голова", 16, INK, true)
 	v.add_child(heads_head)
 	heads_box = picks_grid()
@@ -279,7 +289,7 @@ func setup(g) -> void:
 	forms_box = picks_grid()
 	v.add_child(forms_box)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 12)
+	row.add_theme_constant_override("separation", 7)
 	v.add_child(row)
 	start_btn = main_button("Начать забег")
 	start_btn.pressed.connect(start_run)
@@ -287,6 +297,9 @@ func setup(g) -> void:
 	mods_btn = side_button("Модули")
 	mods_btn.pressed.connect(show_mods)
 	row.add_child(mods_btn)
+	feats_btn = side_button("Подвиги")
+	feats_btn.pressed.connect(show_feats)
+	row.add_child(feats_btn)
 	teach_btn = side_button("Обучение")
 	teach_btn.pressed.connect(func():
 		if game.meta.tut:
@@ -330,6 +343,20 @@ func setup(g) -> void:
 	var back := main_button("Назад")
 	back.pressed.connect(show_menu)
 	v.add_child(back)
+
+	var sfe := overlay(root)
+	ov_feats = sfe[0]
+	v = sfe[1]
+	v.add_child(label("Подвиги", 28, ACC, true))
+	feats_lbl = label("", 14, DIM, false, true)
+	v.add_child(feats_lbl)
+	feats_box = picks_grid()
+	v.add_child(feats_box)
+	feats_back = main_button("Назад")
+	feats_back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	feats_back.pressed.connect(show_menu)
+	v.add_child(feats_back)
+	pin_row(v, feats_back)
 
 	var sm := overlay(root)
 	ov_molt = sm[0]
@@ -384,6 +411,8 @@ func setup(g) -> void:
 	v.add_child(over_tiles)
 	over_text = label("", 15, INK, false, true)
 	v.add_child(over_text)
+	over_feats = label("", 15, GOLD, false, true)
+	v.add_child(over_feats)
 	over_goal = label("", 14, ACC, false, true)
 	v.add_child(over_goal)
 	row = HBoxContainer.new()
@@ -551,9 +580,9 @@ func set_tokens(n: int) -> void:
 func show_bossbar(on: bool) -> void:
 	bossbar.visible = on
 
-func update_boss(frac: float, hint: String) -> void:
+func update_boss(frac: float, hint: String, name: String) -> void:
 	boss_fill.size.x = 520 * frac
-	boss_lbl.text = game.boss_name().to_upper() + " " + hint
+	boss_lbl.text = name.to_upper() + " " + hint
 
 func update_hud(w: Dictionary, tri: Array) -> void:
 	bar_hp.size.x = 100 * maxf(0, w.hp / w.max)
@@ -571,7 +600,7 @@ func update_hud(w: Dictionary, tri: Array) -> void:
 	seg_strip.queue_redraw()
 
 func hide_overlays() -> void:
-	for o in [ov_start, ov_molt, ov_over, ov_pause, ov_mods, ov_set, ov_shard, ov_fin]:
+	for o in [ov_start, ov_molt, ov_over, ov_pause, ov_mods, ov_set, ov_shard, ov_fin, ov_feats]:
 		o.visible = false
 
 ## Развязка: по одной фразе на экран, потом итоги забега.
@@ -605,6 +634,20 @@ func show_menu() -> void:
 func show_mods() -> void:
 	ov_start.visible = false
 	ov_mods.visible = true
+
+func show_feats() -> void:
+	clear(feats_box)
+	for k in Data.FEATS:
+		var f: Dictionary = Data.FEATS[k]
+		var own: bool = game.meta.feats.has(k)
+		var b := pick_button(f.n, f.d, "Сделано" if own else "", ACC if own else INK, own)
+		b.focus_mode = Control.FOCUS_NONE
+		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		feats_box.add_child(b)
+	feats_lbl.text = "Сделано %d из %d. Каждый подвиг один раз даёт %d жетона." % [game.meta.feats.size(), Data.FEATS.size(), Data.FEAT_TOKENS]
+	ov_start.visible = false
+	ov_feats.visible = true
+	feats_back.grab_focus()
 
 func show_pause(on: bool) -> void:
 	ov_pause.visible = on
@@ -698,6 +741,8 @@ func show_over(win: bool, r: Dictionary) -> void:
 	over_tiles.add_child(tile("Жетоны", "+%d" % game.run_tokens, ACC, "всего %d" % int(game.meta.tokens)))
 
 	over_text.text = "Попробуй пройти другой головой или собрать новую связку." if win else "Совет: " + ADVICE.get(r.by, ADVICE["огонь врагов"])
+	over_feats.visible = not game.run_feats.is_empty()
+	over_feats.text = "Подвиги: " + ", ".join(PackedStringArray(game.run_feats.map(func(k): return Data.FEATS[k].n)))
 	var news: String = r.get("news", "")
 	over_goal.text = (news + "\n" if news != "" else "") + next_goal()
 	ov_over.visible = true
@@ -729,7 +774,8 @@ func next_goal() -> String:
 				cost = Data.FORMS[k].cost
 				name = "облик «%s»" % Data.FORMS[k].n
 	if name == "":
-		return "Всё, что есть в этой версии, открыто."
+		var left: int = Data.FEATS.size() - game.meta.feats.size()
+		return "Память ядра открыта целиком. Осталось подвигов: %d." % left if left > 0 else "Память ядра открыта целиком, все подвиги сделаны."
 	var lack: int = cost - int(game.meta.tokens)
 	return "В меню можно открыть: %s." % name if lack <= 0 else "Следующая цель: %s, не хватает жетонов: %d." % [name, lack]
 
@@ -828,7 +874,7 @@ func show_molt(opts: Array, routes: Array) -> void:
 	picked = false
 	skip_ok = false
 	var lines: Array = Story.MOLT["deep" if game.shaft == "deep" else "shaft" if game.shaft != "" else "main"]
-	molt_story.text = lines[clampi(game.layer - 1, 0, lines.size() - 1)]
+	molt_story.text = Story.WAKE_MOLT if game.wake > 0 and game.layer == 1 else lines[clampi(game.layer - 1, 0, lines.size() - 1)]
 	molt_warn.visible = false
 	pick_sel = null
 	swap_sel = null
@@ -855,7 +901,7 @@ func render_menu() -> void:
 	var novice: bool = not game.meta.tut
 	for i in about.size():
 		about[i].visible = novice == (i == 3)
-	for c in [heads_head, heads_box, mods_btn, story_lbl]:
+	for c in [heads_head, heads_box, mods_btn, feats_btn, story_lbl]:
 		c.visible = not novice
 	var act := int(game.meta.act)
 	story_lbl.text = Story.MENU[clampi(act, 1, 4)]
@@ -863,8 +909,10 @@ func render_menu() -> void:
 	if act >= 2:
 		about[0].visible = false
 		about[2].visible = false
-	shaft_head.visible = act >= 2 and not novice
-	shaft_box.visible = shaft_head.visible
+	if act >= 4:
+		about[1].visible = false
+	shaft_box.visible = act >= 2 and not novice
+	shaft_head.visible = shaft_box.visible and act < 4
 	shaft_head.text = "Ствол: закрыто %d из %d" % [game.meta.closed.size(), Data.SHAFTS.size()]
 	clear(shaft_box)
 	shaft_box.columns = 4 if act >= 3 else 3
@@ -881,7 +929,9 @@ func render_menu() -> void:
 			game.pick_shaft = "deep"
 			render_menu())
 		shaft_box.add_child(deep)
+	render_wake()
 	render_forms(act)
+	feats_btn.text = "Подвиги: %d/%d" % [game.meta.feats.size(), Data.FEATS.size()]
 	start_btn.text = "Начать погружение" if novice else "Начать забег"
 	teach_btn.text = "Я уже умею играть" if novice else "Обучение"
 	set_tokens(int(game.meta.tokens))
@@ -922,7 +972,28 @@ func render_menu() -> void:
 		opened += int(own)
 		shards_box.add_child(buy_button(s.n, s.d, own, s.cost, ACC, "", game.meta.shards, k))
 	alloys_head.text = "Сплавы: выплавляются на линьке из двух разных модулей" if act >= 2 else "Сплавы: откроются после победы над Бур-комбайном"
-	mods_btn.text = "Память ядра: %d из %d" % [opened, Data.MODS.size() + Data.SHARDS.size()]
+	mods_btn.text = "Память ядра: %d/%d" % [opened, Data.MODS.size() + Data.SHARDS.size()]
+
+## Ступени Пробуждения: видны, когда выбрано дно и история пройдена.
+func render_wake() -> void:
+	clear(wake_row)
+	wake_row.visible = game.meta.tut and game.shaft_choice() == "deep" and game.wake_open() > 0
+	if not wake_row.visible:
+		return
+	var now: int = game.wake_choice()
+	var h := choice("Пробуждение", ["Нет", "1", "2", "3", "4", "5"], now, func(i):
+		game.pick_wake = i
+		render_menu())
+	h.get_child(0).custom_minimum_size.x = 120
+	for i in range(1, h.get_child_count()):
+		var b: Button = h.get_child(i)
+		b.disabled = i - 1 > game.wake_open()
+		b.modulate.a = 0.4 if b.disabled else 1.0
+	wake_row.add_child(h)
+	var text := "Спуск без особых правил."
+	if now > 0:
+		text = "«%s». %s%s" % [Data.WAKE[now - 1].n, Data.WAKE[now - 1].d, "" if now == 1 else " Правила прошлых ступеней тоже действуют."]
+	wake_row.add_child(label(text, 13, DIM, false, true))
 
 ## Облики выбранной головы: обычный и два покупных.
 func render_forms(act: int) -> void:

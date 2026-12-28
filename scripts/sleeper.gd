@@ -18,11 +18,12 @@ const BITE := 27.0       # как близко голова достаёт до 
 const NECK := [3, 22]    # какие звенья можно перекусить
 const CORE := 0.09       # доля прочности за укус, с рывком больше
 const CORE_DASH := 0.12
+const SECOND := 0.5      # с какой долей прочности он поднимается второй раз
 const HASTE := 0.45      # насколько отростки быстрее к концу боя
 
 static func make(g, hp: float) -> Dictionary:
 	var e: Dictionary = g.mk_enemy("boss", g.worm.x + 420, 760, hp, {"pump": false, "deep": true, "st": "move", "open": false, "t": 0.0,
-		"cd": 0.0, "arms": []})
+		"cd": 0.0, "arms": [], "stage": 1})
 	arena(g)
 	e.arms.append(sprout(g, 1.5))
 	return e
@@ -91,6 +92,8 @@ static func dig(g, x: float, y: float) -> void:
 
 static func want(e: Dictionary) -> int:
 	var k: float = e.hp / e.max
+	if e.stage == 2:
+		return 3
 	return 1 if k > 0.66 else (2 if k > 0.3 else 3)
 
 static func update(g, e: Dictionary, dt: float) -> void:
@@ -99,7 +102,7 @@ static func update(g, e: Dictionary, dt: float) -> void:
 		e.arms.append(sprout(g, 1.0))
 	e.open = false
 	e.st = "move"
-	var rage: float = 1.0 + HASTE * (1.0 - e.hp / e.max)
+	var rage: float = 1.0 + HASTE * (1.0 if e.stage == 2 else 1.0 - e.hp / e.max)
 	var near := 1e9
 	for m in e.arms:
 		m.t -= dt
@@ -208,6 +211,35 @@ static func bite(g, e: Dictionary, m: Dictionary) -> void:
 	m.pts = []
 	m.st = "rest"
 	m.t = REST
+	if e.stage == 2:
+		crumble(g, Vector2(m.x, m.y))
+	elif e.hp <= 0 and g.wake >= 5:
+		wake_up(g, e)
+
+## Пятая ступень: вместо гибели он просыпается, и три отростка поднимаются сразу.
+static func wake_up(g, e: Dictionary) -> void:
+	e.stage = 2
+	e.hp = e.max * SECOND
+	for i in e.arms.size():
+		var m: Dictionary = e.arms[i]
+		if m.st != "rest":
+			m.cut = m.pts
+			m.cutT = 0.9
+			m.pts = []
+			m.st = "rest"
+		m.t = 2.5 + i * 0.8
+	g.shake = 30
+	g.snd.play("bigboom", 0.0, 0.5)
+	g.ui.flash(Story.STAGE, 3.5)
+
+## Проснувшийся крошит валун, в котором застрял: за одним камнем весь бой не простоять.
+static func crumble(g, p: Vector2) -> void:
+	var c := Vector2i(p / Data.C)
+	for dy in range(-12, 13):
+		for dx in range(-12, 13):
+			if dx * dx + dy * dy <= 144 and g.get_cell(c.x + dx, c.y + dy) == 3:
+				g.setc(c.x + dx, c.y + dy, 2)
+	g.burst(p.x, p.y, 24, Color("#7886af"), 280, 0.7)
 
 static func touch(g, m: Dictionary, w: Dictionary) -> void:
 	if m.st == "stuck" or m.st == "rest" or m.cd > 0:
