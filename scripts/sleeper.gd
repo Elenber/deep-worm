@@ -13,6 +13,7 @@ const STUCK := 5.0
 const REST := 2.6        # перекушенный отросток вырастает заново
 const STEP := 14.0       # между звеньями
 const LINKS := 34
+const SKIN := Color(0.72, 0.6, 1.0)   # лиловый оттенок: отросток не спутать с червём
 const BITE := 27.0       # как близко голова достаёт до шеи
 const NECK := [3, 22]    # какие звенья можно перекусить
 const CORE := 0.09       # доля прочности за укус, с рывком больше
@@ -241,19 +242,39 @@ static func draw(g, e: Dictionary, flash: bool) -> void:
 		body(g, [tip] + m.pts, 1.0, m.st == "stuck", flash)
 		# бутон на конце: закрытый глаз, в броске он раскрывается
 		var hot: bool = m.st == "aim" or m.st == "lunge"
+		var tint := Color(2.2, 2.2, 2.2) if flash else (SKIN if not hot else Color(1.0, 0.8, 1.0))
+		if g.worm_part("arm_tip_hot" if hot else "arm_tip", tip + dir * 6, 96, m.a, tint):
+			mark(g, m)
+			continue
 		var side := dir.orthogonal()
 		var wide := 13.0 if not hot else 17.0
 		for q in [[4.0, Color("#191b32")], [0.0, Color("#f1f0e8")]]:
 			var o: float = q[0]
 			g.draw_colored_polygon(PackedVector2Array([tip + dir * (30 + o), tip + side * (wide + o), tip - dir * (14 + o), tip - side * (wide + o)]), q[1])
 		g.draw_line(tip - dir * 6, tip + dir * 18, Color("#ed629f") if hot else Color("#4f3f86"), 5 if hot else 3)
-		if m.st == "stuck":
-			var at: Vector2 = m.pts[mini(9, m.pts.size() - 1)]
-			g.draw_arc(at, 30 + 4 * sin(g.now * 10), 0, TAU, 28, Color("#a6ed91"), 3)
-			g.text(at.x, at.y - 42, "перекуси: %d с" % ceili(m.t), 14, Color.WHITE, false)
+		mark(g, m)
+
+## Куда кусать застрявший отросток.
+static func mark(g, m: Dictionary) -> void:
+	if m.st == "stuck":
+		var at: Vector2 = m.pts[mini(9, m.pts.size() - 1)]
+		g.draw_arc(at, 30 + 4 * sin(g.now * 10), 0, TAU, 28, Color("#a6ed91"), 3)
+		g.text(at.x, at.y - 52, "перекуси: %d с" % ceili(m.t), 14, Color.WHITE, false)
 
 static func body(g, pts: Array, alpha: float, soft: bool, flash: bool) -> void:
 	var beat := 0.5 + 0.5 * sin(g.now * 9)
+	if g.Art.tex("arm_link") != null:
+		# звено через точку: чешуя соседей перекрывается, как у змеи
+		for i in range((pts.size() - 1) / 2 * 2, 0, -2):
+			var k := float(i) / LINKS
+			var a := alpha * minf(1.0, (1.0 - k) * 2.2 + 0.1)
+			var weak: bool = soft and i >= NECK[0] and i < NECK[1]
+			var c := Color(2.2, 2.2, 2.2) if flash else SKIN
+			if weak:
+				c = Color(0.75, 1.05, 0.75).lerp(Color(1.1, 1.6, 1.1), beat)
+			var to: Vector2 = pts[i - 1] - pts[mini(i + 1, pts.size() - 1)]
+			g.worm_part("arm_link_weak" if weak else "arm_link", pts[i], 46 + 12 * minf(1.0, k * 2.0), to.angle(), Color(c, a))
+		return
 	for pass_i in 2:
 		for i in range(pts.size() - 1, 0, -1):
 			var k := float(i) / LINKS

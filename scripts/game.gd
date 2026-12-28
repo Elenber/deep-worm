@@ -1854,7 +1854,11 @@ func text(x: float, y: float, s: String, size: int, col: Color, title := true) -
 
 ## Дальний план: картинка едет медленнее земли и повторяется зеркально, чтобы не было шва.
 func draw_backdrop(W: float, H: float) -> bool:
+	var tint: Color = biome.sky[0].lerp(Color.WHITE, biome.get("dim", 0.6))
 	var t := Art.tex("backdrop")
+	if biome.has("bg") and Art.tex(biome.bg) != null:
+		t = Art.tex(biome.bg)
+		tint = Color.WHITE
 	if t == null:
 		return false
 	var size := Vector2(t.get_size()) * (H * 0.85 / t.get_height())
@@ -1864,7 +1868,7 @@ func draw_backdrop(W: float, H: float) -> bool:
 	while i * size.x - cam.x * 0.25 < W:
 		var x := i * size.x - cam.x * 0.25
 		# отрицательная ширина отражает картинку на том же месте
-		bg.draw_texture_rect(t, Rect2(x, y, -size.x if posmod(i, 2) == 1 else size.x, size.y), false, biome.sky[0].lerp(Color.WHITE, biome.get("dim", 0.6)))
+		bg.draw_texture_rect(t, Rect2(x, y, -size.x if posmod(i, 2) == 1 else size.x, size.y), false, tint)
 		i += 1
 	return true
 

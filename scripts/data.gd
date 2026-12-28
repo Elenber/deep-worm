@@ -129,7 +129,7 @@ const BIOMES := [
 		"m": [Color8(0, 0, 0), Color8(167, 159, 216), Color8(64, 60, 116), Color8(122, 120, 189), Color8(134, 205, 130), Color8(32, 29, 63)]},
 	{"name": "Пепельные поля", "sky": [Color("#9aa2c0"), Color("#333a58")],
 		"m": [Color8(0, 0, 0), Color8(153, 161, 186), Color8(52, 60, 86), Color8(102, 113, 143), Color8(134, 205, 130), Color8(26, 29, 48)]},
-	{"name": "Дно", "dim": 0.05, "sky": [Color("#5d5796"), Color("#1d1a3c")],
+	{"name": "Дно", "dim": 0.05, "bg": "backdrop_deep", "sky": [Color("#5d5796"), Color("#1d1a3c")],
 		"m": [Color8(0, 0, 0), Color8(112, 100, 170), Color8(44, 36, 84), Color8(150, 146, 205), Color8(166, 237, 145), Color8(20, 18, 42)]},
 ]
 

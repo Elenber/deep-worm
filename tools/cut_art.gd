@@ -10,8 +10,10 @@ const SHEETS := {
 	"alloys": [4, 2, "seg_swarm,seg_reactor,seg_rail,seg_living,seg_spikes,seg_mirror,seg_depth,seg_hive"],
 	"modules2": [2, 2, "seg_anchor,seg_decoy,seg_cutter,seg_saver"],
 	"pump": [2, 1, "pump,pump_open"],
+	"tendril": [2, 2, "arm_tip,arm_tip_hot,-,-"],
+	"links": [2, 1, "arm_link,arm_link_weak"],
 }
-const SCENES := ["backdrop", "menu"]
+const SCENES := ["backdrop", "backdrop_deep", "menu"]
 const OUT := "res://assets/art/"
 const NEAR := 26.0   # ближе к цвету фона: фон
 const FAR := 60.0    # дальше: предмет, между ними мягкий край
