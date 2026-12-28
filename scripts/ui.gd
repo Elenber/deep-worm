@@ -47,7 +47,16 @@ var bossbar: VBoxContainer
 var boss_fill: ColorRect
 var boss_lbl: Label
 
-var ov_start: Control
+var hud: Control
+var menu_bg: TextureRect   # картинка под всеми экранами меню
+var ov_title: Control      # главное меню
+var ov_start: Control      # подготовка к забегу: ствол, голова, облик
+var home: Control          # откуда ушли в подвиги, память или настройки
+var title_box: VBoxContainer
+var title_info: Label
+var play_btn: Button
+var core_btn: Button
+var quit_btn: Button
 var ov_molt: Control
 var ov_over: Control
 var ov_pause: Control
@@ -122,14 +131,22 @@ func setup(g) -> void:
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# при дробном масштабе грубый фильтр срезает у букв целые строки точек
+	root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	add_child(root)
+
+	# всё, что видно только в забеге; в меню этого слоя нет
+	hud = Control.new()
+	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(hud)
 
 	# ---- верхняя панель ----
 	var top := PanelContainer.new()
 	top.add_theme_stylebox_override("panel", box(PANEL, PANEL_EDGE, 0, [0, 0, 0, 2], 8, 14))
 	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(top)
+	hud.add_child(top)
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 16)
 	top.add_child(hb)
@@ -156,7 +173,7 @@ func setup(g) -> void:
 	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(bottom)
+	hud.add_child(bottom)
 	seg_strip = Control.new()
 	seg_strip.custom_minimum_size = Vector2(0, 38)
 	seg_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -173,7 +190,7 @@ func setup(g) -> void:
 	msg.anchor_bottom = 0.09
 	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	msg.modulate.a = 0
-	root.add_child(msg)
+	hud.add_child(msg)
 
 	# мелкие события — строкой над полосой сегментов, а не по центру боя
 	note_lbl = label("", 15, ACC, true)
@@ -185,7 +202,7 @@ func setup(g) -> void:
 	note_lbl.offset_top = -62
 	note_lbl.offset_bottom = -62
 	note_lbl.modulate.a = 0
-	root.add_child(note_lbl)
+	hud.add_child(note_lbl)
 
 	radio_lbl = para("")
 	radio_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
@@ -198,7 +215,7 @@ func setup(g) -> void:
 	radio_lbl.offset_top = -104
 	radio_lbl.offset_bottom = -104
 	radio_lbl.modulate.a = 0
-	root.add_child(radio_lbl)
+	hud.add_child(radio_lbl)
 
 	tip_panel = PanelContainer.new()
 	tip_panel.add_theme_stylebox_override("panel", box(Color(0.1, 0.105, 0.2, 0.92), ACC, 10, [1, 1, 1, 1], 8, 14))
@@ -210,7 +227,7 @@ func setup(g) -> void:
 	tip_panel.offset_bottom = -62
 	tip_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tip_panel.visible = false
-	root.add_child(tip_panel)
+	hud.add_child(tip_panel)
 	var ch := HBoxContainer.new()
 	ch.add_theme_constant_override("separation", 16)
 	ch.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -239,7 +256,7 @@ func setup(g) -> void:
 	hl.add_theme_stylebox_override("panel", box(Color(0, 0, 0, 0), ACC, 6, [3, 3, 3, 3], 0, 0))
 	hl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hl.visible = false
-	root.add_child(hl)
+	hud.add_child(hl)
 
 	bossbar = VBoxContainer.new()
 	bossbar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
@@ -250,7 +267,7 @@ func setup(g) -> void:
 	bossbar.offset_left = -260
 	bossbar.offset_right = 260
 	bossbar.visible = false
-	root.add_child(bossbar)
+	hud.add_child(bossbar)
 	boss_lbl = label("БУР-КОМБАЙН", 13, INK, true)
 	boss_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	boss_lbl.add_theme_color_override("font_shadow_color", Color.BLACK)
@@ -260,20 +277,27 @@ func setup(g) -> void:
 	boss_fill = bb[1]
 
 	# ---- оверлеи ----
+	menu_bg = TextureRect.new()
+	menu_bg.texture = Art.tex("menu")
+	menu_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	menu_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	menu_bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	menu_bg.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	menu_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	menu_bg.visible = false
+	root.add_child(menu_bg)
+	make_title(root)
+
 	var sc := overlay(root)
 	ov_start = sc[0]
+	ov_start.color.a = 0.45
 	var v: VBoxContainer = sc[1]
-	v.add_child(label("Глубинный змей", 28, ACC, true))
-	story_lbl = label("", 16, INK, false, true)
-	v.add_child(story_lbl)
+	v.add_child(label("Перед забегом", 28, ACC, true))
 	about.append(para("[color=#ed629f]Цель:[/color] пройди два слоя и уничтожь [color=#ed629f]Бур-комбайн[/color] на третьем. Его днище открывается, когда бур застревает, — бей точно снизу."))
 	about.append(para("[color=#a6ed91]Мышь[/color] — куда плыть, [color=#a6ed91]ЛКМ или Shift[/color] — рывок, [color=#a6ed91]Esc[/color] — пауза."))
 	about.append(para("[color=#a6ed91]Под землёй[/color] остываешь и неуязвим для пуль. [color=#a6ed91]На поверхности[/color] турели стреляют, но червь греется. [color=#a6ed91]Базы[/color] бей снизу, под меткой."))
 	for p in about:
 		v.add_child(p)
-	about.append(null)
-	about[3] = para("Ты — древний червь, сторож глубины. Люди построили наверху базы и бурят всё ниже. Поднимись и уничтожь их [color=#ed629f]Бур-комбайн[/color], пока он не разбудил того, кто спит.")
-	v.add_child(about[3])
 	shaft_head = label("Ствол", 16, INK, true)
 	v.add_child(shaft_head)
 	shaft_box = picks_grid()
@@ -295,22 +319,12 @@ func setup(g) -> void:
 	start_btn = main_button("Начать забег")
 	start_btn.pressed.connect(start_run)
 	row.add_child(start_btn)
-	mods_btn = side_button("Модули")
+	mods_btn = side_button("Память ядра")
 	mods_btn.pressed.connect(show_mods)
 	row.add_child(mods_btn)
-	feats_btn = side_button("Подвиги")
-	feats_btn.pressed.connect(show_feats)
-	row.add_child(feats_btn)
-	teach_btn = side_button("Обучение")
-	teach_btn.pressed.connect(func():
-		if game.meta.tut:
-			game.teach()
-		else:
-			game.skip_tutorial())
-	row.add_child(teach_btn)
-	opt_btn = side_button("Настройки")
-	opt_btn.pressed.connect(open_settings)
-	row.add_child(opt_btn)
+	var to_title := side_button("Назад")
+	to_title.pressed.connect(show_menu)
+	row.add_child(to_title)
 	pin_row(v, row)
 
 	var sf := overlay(root, 640)
@@ -342,7 +356,7 @@ func setup(g) -> void:
 	alloys_box = picks_grid()
 	v.add_child(alloys_box)
 	var back := main_button("Назад")
-	back.pressed.connect(show_menu)
+	back.pressed.connect(go_home)
 	v.add_child(back)
 
 	var sfe := overlay(root)
@@ -355,7 +369,7 @@ func setup(g) -> void:
 	v.add_child(feats_box)
 	feats_back = main_button("Назад")
 	feats_back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	feats_back.pressed.connect(show_menu)
+	feats_back.pressed.connect(go_home)
 	v.add_child(feats_back)
 	pin_row(v, feats_back)
 
@@ -424,9 +438,12 @@ func setup(g) -> void:
 	again_btn = main_button("Ещё забег")
 	again_btn.pressed.connect(start_run)
 	row.add_child(again_btn)
-	var home := side_button("В меню")
-	home.pressed.connect(show_menu)
-	row.add_child(home)
+	var prep := side_button("Подготовка")
+	prep.pressed.connect(show_prep)
+	row.add_child(prep)
+	var to_menu := side_button("В меню")
+	to_menu.pressed.connect(show_menu)
+	row.add_child(to_menu)
 
 	var sp := overlay(root, 420)
 	ov_pause = sp[0]
@@ -603,7 +620,9 @@ func update_hud(w: Dictionary, tri: Array) -> void:
 	seg_strip.queue_redraw()
 
 func hide_overlays() -> void:
-	for o in [ov_start, ov_molt, ov_over, ov_pause, ov_mods, ov_set, ov_shard, ov_fin, ov_feats]:
+	hud.visible = true
+	menu_bg.visible = false
+	for o in [ov_title, ov_start, ov_molt, ov_over, ov_pause, ov_mods, ov_set, ov_shard, ov_fin, ov_feats]:
 		o.visible = false
 
 ## Развязка: по одной фразе на экран, потом итоги забега.
@@ -626,16 +645,95 @@ func finale_step(i: int) -> void:
 	fin_btn.grab_focus()
 
 func show_menu() -> void:
-	hide_overlays()
-	menu_art()
-	render_menu()
-	bossbar.visible = false
-	hide_card()
-	ov_start.visible = true
+	open_home(ov_title)
+	play_btn.grab_focus()
+
+## Подготовка: ствол, голова и облик. Новичку выбирать нечего, он сразу попадает в обучение.
+func show_prep() -> void:
+	open_home(ov_start)
 	start_btn.grab_focus()
 
+func open_home(o: Control) -> void:
+	hide_overlays()
+	hud.visible = false
+	menu_bg.visible = true
+	bossbar.visible = false
+	hide_card()
+	render_menu()
+	home = o
+	o.visible = true
+
+## Назад из памяти ядра и подвигов: туда, откуда пришли.
+func go_home() -> void:
+	if home == ov_start:
+		show_prep()
+	else:
+		show_menu()
+
+## Главное меню: название и кнопки столбцом слева, справа виден рисунок.
+func make_title(root: Control) -> void:
+	ov_title = Control.new()
+	ov_title.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ov_title.visible = false
+	root.add_child(ov_title)
+	var fade := TextureRect.new()
+	var g := Gradient.new()
+	g.colors = PackedColorArray([Color(0.06, 0.065, 0.14, 0.94), Color(0.06, 0.065, 0.14, 0.8), Color(0.06, 0.065, 0.14, 0.0)])
+	g.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+	fade.texture = GradientTexture2D.new()
+	fade.texture.gradient = g
+	fade.texture.width = 512
+	fade.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	fade.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	fade.offset_right = 760
+	fade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ov_title.add_child(fade)
+	title_box = VBoxContainer.new()
+	title_box.add_theme_constant_override("separation", 10)
+	title_box.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+	title_box.grow_vertical = Control.GROW_DIRECTION_BOTH
+	title_box.offset_left = 72
+	title_box.offset_right = 552
+	ov_title.add_child(title_box)
+	title_box.add_child(label("Глубинный змей", 54, ACC, true))
+	story_lbl = label("", 17, INK, false, true)
+	title_box.add_child(story_lbl)
+	title_info = label("", 14, DIM, false, true)
+	title_box.add_child(title_info)
+	var gap := Control.new()
+	gap.custom_minimum_size.y = 8
+	title_box.add_child(gap)
+	play_btn = main_button("Играть")
+	play_btn.pressed.connect(func():
+		if game.meta.tut:
+			show_prep()
+		else:
+			start_run())
+	core_btn = side_button("Память ядра")
+	core_btn.pressed.connect(show_mods)
+	feats_btn = side_button("Подвиги")
+	feats_btn.pressed.connect(show_feats)
+	teach_btn = side_button("Обучение")
+	teach_btn.pressed.connect(func():
+		if game.meta.tut:
+			game.teach()
+		else:
+			game.skip_tutorial())
+	opt_btn = side_button("Настройки")
+	opt_btn.pressed.connect(open_settings)
+	quit_btn = side_button("Выход")
+	quit_btn.pressed.connect(func():
+		game.save_meta()
+		get_tree().quit())
+	# в браузере закрывать нечего
+	quit_btn.visible = not OS.has_feature("web")
+	for b in [play_btn, core_btn, feats_btn, teach_btn, opt_btn, quit_btn]:
+		b.custom_minimum_size = Vector2(300, 46)
+		title_box.add_child(b)
+
 func show_mods() -> void:
-	ov_start.visible = false
+	home.visible = false
 	ov_mods.visible = true
 
 func show_feats() -> void:
@@ -648,7 +746,7 @@ func show_feats() -> void:
 		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		feats_box.add_child(b)
 	feats_lbl.text = "Сделано %d из %d. Каждый подвиг один раз даёт %d жетона." % [game.meta.feats.size(), Data.FEATS.size(), Data.FEAT_TOKENS]
-	ov_start.visible = false
+	home.visible = false
 	ov_feats.visible = true
 	feats_back.grab_focus()
 
@@ -690,20 +788,7 @@ func shard_back() -> void:
 		return
 	ov_shard.visible = false
 	if not ov_pause.visible:
-		show_menu()
-
-func menu_art() -> void:
-	if ov_start.has_node("Art") or Art.tex("menu") == null:
-		return
-	var pic := TextureRect.new()
-	pic.name = "Art"
-	pic.texture = Art.tex("menu")
-	pic.set_anchors_preset(Control.PRESET_FULL_RECT)
-	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ov_start.add_child(pic)
-	ov_start.move_child(pic, 0)
+		show_prep()
 
 const ADVICE := {
 	"огонь врагов": "Пули не достают под землёй: ударил — сразу ныряй, а всплывай уже под следующей целью.",
@@ -798,7 +883,7 @@ func tile(head: String, value: String, col: Color, sub := "", edge := PANEL_EDGE
 
 # ---------- настройки ----------
 func open_settings() -> void:
-	set_from = ov_pause if ov_pause.visible else ov_start
+	set_from = ov_pause if ov_pause.visible else home
 	set_from.visible = false
 	render_settings()
 	ov_set.visible = true
@@ -808,7 +893,7 @@ func close_settings() -> void:
 	ov_set.visible = false
 	game.save_meta()
 	set_from.visible = true
-	(resume_btn if set_from == ov_pause else start_btn).grab_focus()
+	(resume_btn if set_from == ov_pause else play_btn).grab_focus()
 
 func render_settings() -> void:
 	clear(set_box)
@@ -907,11 +992,12 @@ func render_menu() -> void:
 	# новичку — завязка и одна кнопка: правила, головы и модули он узнает по ходу
 	var novice: bool = not game.meta.tut
 	for i in about.size():
-		about[i].visible = novice == (i == 3)
-	for c in [heads_head, heads_box, mods_btn, feats_btn, story_lbl]:
+		about[i].visible = true
+	for c in [title_info, core_btn, feats_btn]:
 		c.visible = not novice
 	var act := int(game.meta.act)
-	story_lbl.text = Story.MENU[clampi(act, 1, 4)]
+	story_lbl.text = "Ты — древний червь, сторож глубины. Люди бурят всё ниже. Останови их Бур-комбайн, пока он не разбудил того, кто спит." if novice else Story.MENU[clampi(act, 1, 4)]
+	title_info.text = ["Акт 1. Скважина", "Акт 2. Закрыто стволов: %d из %d" % [game.meta.closed.size(), Data.SHAFTS.size()], "Акт 3. Спуск на дно", "Пробуждение: пройдено ступеней %d из %d" % [int(game.meta.wake), Data.WAKE.size()]][clampi(act, 1, 4) - 1] + ". Жетонов ядра: %d." % int(game.meta.tokens)
 	# во втором акте правила уже известны, место занимает выбор ствола
 	if act >= 2:
 		about[0].visible = false
@@ -941,7 +1027,7 @@ func render_menu() -> void:
 	render_wake()
 	render_forms(act)
 	feats_btn.text = "Подвиги: %d/%d" % [game.meta.feats.size(), Data.FEATS.size()]
-	start_btn.text = "Начать погружение" if novice else "Начать забег"
+	play_btn.text = "Начать погружение" if novice else "Играть"
 	teach_btn.text = "Я уже умею играть" if novice else "Обучение"
 	set_tokens(int(game.meta.tokens))
 	clear(heads_box)
@@ -982,6 +1068,7 @@ func render_menu() -> void:
 		shards_box.add_child(buy_button(s.n, s.d, own, s.cost, ACC, "", game.meta.shards, k))
 	alloys_head.text = "Сплавы: выплавляются на линьке из двух разных модулей" if act >= 2 else "Сплавы: откроются после победы над Бур-комбайном"
 	mods_btn.text = "Память ядра: %d/%d" % [opened, Data.MODS.size() + Data.SHARDS.size()]
+	core_btn.text = mods_btn.text
 
 ## Ступени Пробуждения: видны, когда выбрано дно и история пройдена.
 func render_wake() -> void:
@@ -1367,9 +1454,11 @@ func overlay(root: Control, width := 820) -> Array:
 	v.add_theme_constant_override("separation", 8)
 	scroll.add_child(v)
 	# высота карточки подстраивается под окно
-	v.resized.connect(func():
+	var fit := func():
 		var max_h: float = root.get_viewport_rect().size.y - 80 - scroll.get_meta("foot", 0)
-		scroll.custom_minimum_size.y = minf(v.size.y, max_h))
+		scroll.custom_minimum_size.y = minf(v.size.y, max_h)
+	v.resized.connect(fit)
+	root.resized.connect(fit)
 	return [dim, v]
 
 ## Кнопки остаются на виду, а прокручивается только то, что над ними.

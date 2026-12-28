@@ -99,7 +99,7 @@ var mouse_override = null # для автотестов: Vector2 в коорди
 
 func _ready() -> void:
 	randomize()
-	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	grid.resize(GW * GH)
 	surf.resize(GW)
 	bg = Node2D.new()
@@ -115,6 +115,10 @@ func _ready() -> void:
 	snd = preload("res://scripts/sound.gd").new()
 	add_child(snd)
 	apply_opts()
+	# интерфейс и мир рассчитаны на 1280×720 и растягиваются вместе с окном; мельче этого текст уже не прочесть
+	get_window().min_size = Vector2i(960, 540)
+	if int(meta.opts.get("full", 0)):
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 	tutor = preload("res://scripts/tutor.gd").new(self)
 	worm = new_worm()
 	gen_world(false)
@@ -849,6 +853,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			elif ui.ov_set.visible:
 				ui.close_settings()
 			elif ui.ov_mods.visible or ui.ov_feats.visible:
+				ui.go_home()
+			elif ui.ov_start.visible:
 				ui.show_menu()
 			elif running or paused:
 				set_paused(not paused)
@@ -858,6 +864,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func toggle_full() -> void:
 	var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+	meta.opts["full"] = int(not full)
+	save_meta()
 	ui.render_settings()
 
 func _notification(what: int) -> void:
