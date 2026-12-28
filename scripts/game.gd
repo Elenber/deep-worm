@@ -11,21 +11,26 @@ const META_PATH := "user://deepworm-meta.json"
 
 @onready var ui = $UI
 
+const Art := preload("res://scripts/art.gd")
+
 var font_title: Font = preload("res://assets/fonts/RussoOne-Regular.ttf")
 var font_body: Font = preload("res://assets/fonts/Rubik.ttf")
 
 # ---------- мир ----------
 var grid := PackedByteArray()
 var surf := PackedInt32Array()
-var img_data := PackedByteArray()
 var terrain_tex: ImageTexture
+var ground: Node2D        # земля: рисует scripts/ground.gdshader по сетке клеток
+var bg: Node2D            # небо и дальний план, под землёй
+var view_off := Vector2.ZERO
 var dirty := true
 var seed_v := 1
 var biome: Dictionary = Data.BIOMES[0]
 var sand_active := {}   # колонка -> сколько ещё кадров её проверять
 
 # ---------- состояние ----------
-var meta := {"tokens": 0, "heads": {"drill": 1}, "mods": {"gun": 1, "flak": 1, "rocket": 1, "gen": 1, "armor": 1, "magnet": 1}, "tut": 0}
+var meta := {"tokens": 0, "heads": {"drill": 1}, "mods": {"gun": 1, "flak": 1, "rocket": 1, "gen": 1, "armor": 1, "magnet": 1}, "tut": 0,
+	"opts": {"sfx": 0.8, "amb": 0.6, "shake": 1.0, "pop": 1}}
 var texts: Array = []
 var tails: Array = []
 var warns: Array = []
@@ -38,15 +43,24 @@ var shake := 0.0
 var mouse := Vector2.ZERO
 var boost := false
 var running := false
+var paused := false
 var cam := Vector2.ZERO
 var stats := {"eaten": 0, "bases": 0}
 var clear_t := 0.0
+var boss_time := 0.0     # сколько длится бой с комбайном
+var boss_strikes := 0    # удары снизу по комбайну
+var boss_hits := 0       # из них точные, в открытое ядро
+var won := false
+var welds_left := 0      # сколько сварок осталось на этой линьке
 var route := "ore"
 var head_kind := "drill"
 var run_tokens := 0
-var tut = null          # null = обучения нет, иначе шаг 0..4
-var tut_moved := 0.0
-var tut_hide_t := -1.0
+var run_time := 0.0
+var hurt_by := ""         # от чего голова получила последний урон, для экрана итогов
+var rings: Array = []    # круги от удара снизу
+var snd: Node
+var was_boost := false
+var tutor               # обучение и подсказки первой встречи, scripts/tutor.gd
 var tri_cache: Array = []
 var hud_t := 0.0
 var now := 0.0           # секунды с запуска, для анимаций
@@ -58,8 +72,20 @@ func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	grid.resize(GW * GH)
 	surf.resize(GW)
-	img_data.resize(GW * GH * 4)
+	bg = Node2D.new()
+	ground = Node2D.new()
+	for n in [bg, ground]:
+		n.show_behind_parent = true
+		add_child(n)
+	bg.draw.connect(draw_sky)
+	ground.draw.connect(func(): if terrain_tex: ground.draw_texture_rect(terrain_tex, Rect2(0, 0, WW, WH), false))
+	ground.material = ShaderMaterial.new()
+	ground.material.shader = preload("res://scripts/ground.gdshader")
 	load_meta()
+	snd = preload("res://scripts/sound.gd").new()
+	add_child(snd)
+	apply_opts()
+	tutor = preload("res://scripts/tutor.gd").new(self)
 	worm = new_worm()
 	gen_world(false)
 	worm.y = surface_at(WW / 2.0) + 140
@@ -79,7 +105,18 @@ func load_meta() -> void:
 	var s = JSON.parse_string(f.get_as_text())
 	if s is Dictionary:
 		for k in s:
-			meta[k] = s[k]
+			if k == "opts" and s[k] is Dictionary:
+				meta.opts.merge(s[k], true)
+			else:
+				meta[k] = s[k]
+
+func apply_opts() -> void:
+	snd.sfx = float(meta.opts.sfx)
+	snd.amb = float(meta.opts.amb)
+
+## Как далеко точка от центра экрана: для громкости.
+func far(x: float, y: float) -> float:
+	return (Vector2(x, y) - cam - get_viewport_rect().size / 2).length()
 
 func save_meta() -> void:
 	var f := FileAccess.open(META_PATH, FileAccess.WRITE)
@@ -110,25 +147,10 @@ func get_cell(x: int, y: int) -> int:
 		return 0
 	return grid[y * GW + x]
 
-func paint(x: int, y: int) -> void:
-	var i := y * GW + x
-	var m := grid[i]
-	var p := i * 4
-	if m == 0:
-		img_data[p + 3] = 0
-		return
-	var col: Color = biome.m[m]
-	var j := (Data.h2(x, y, 7) - 0.5) * 26.0 * (0.4 if m == 4 else 1.0)
-	img_data[p] = clampi(int(col.r8 + j), 0, 255)
-	img_data[p + 1] = clampi(int(col.g8 + j), 0, 255)
-	img_data[p + 2] = clampi(int(col.b8 + j), 0, 255)
-	img_data[p + 3] = 255
-
 func setc(x: int, y: int, m: int) -> void:
 	if x < 0 or y < 0 or x >= GW or y >= GH:
 		return
 	grid[y * GW + x] = m
-	paint(x, y)
 	dirty = true
 	for cx in [x - 1, x, x + 1]:
 		sand_active[cx] = 90
@@ -155,9 +177,11 @@ func gen_world(ore_boost: bool) -> void:
 				if Data.fbm(x / 34.0, y / 18.0, seed_v + 13) > 0.68 and d > 25:
 					m = 0
 			grid[y * GW + x] = m
-	for y in GH:
-		for x in GW:
-			paint(x, y)
+	var tops := PackedFloat32Array()
+	for x in GW:
+		tops.append(surf[x])
+	ground.material.set_shader_parameter("surface", ImageTexture.create_from_image(Image.create_from_data(GW, 1, false, Image.FORMAT_RF, tops.to_byte_array())))
+	ground.material.set_shader_parameter("cols", PackedVector3Array(biome.m.map(func(c): return Vector3(c.r, c.g, c.b))))
 	sand_active.clear()
 	for x in GW:
 		sand_active[x] = 30
@@ -204,8 +228,27 @@ func solid_at(px: float, py: float) -> bool:
 # ---------- создание ----------
 func mk_seg(t: String) -> Dictionary:
 	var mx := 90.0 if t == "armor" else 30.0
-	return {"t": t, "hp": mx, "max": mx, "cd": randf(), "x": 0.0, "y": 0.0, "air": false,
+	return {"t": t, "pw": 1.0, "hp": mx, "max": mx, "cd": randf(), "x": 0.0, "y": 0.0, "air": false,
 		"sh": 40.0 if t == "shield" else 0.0, "shT": 0.0, "beam": null, "fx": 0.0, "fy": 0.0}
+
+func can_weld(i: int, j: int) -> bool:
+	var a = seg_at(i)
+	var b = seg_at(j)
+	return welds_left > 0 and i != j and a != null and b != null and a.t == b.t and a.pw == 1.0 and b.pw == 1.0
+
+## Сегмент i вваривается в j: на месте j остаётся один усиленный.
+func weld(i: int, j: int) -> bool:
+	if not can_weld(i, j):
+		return false
+	var s := mk_seg(worm.segs[j].t)
+	s.pw = Data.WELD_POWER
+	s.max *= s.pw
+	s.hp = s.max
+	s.sh *= s.pw
+	worm.segs[j] = s
+	worm.segs.remove_at(i)
+	welds_left -= 1
+	return true
 
 func new_worm() -> Dictionary:
 	var h: Dictionary = Data.HEADS[head_kind]
@@ -226,7 +269,7 @@ func mk_enemy(k: String, x: float, y: float, hp: float, extra := {}) -> Dictiona
 
 func start_layer() -> void:
 	gen_world(route == "ore")
-	enemies = []; bullets = []; parts = []; texts = []; tails = []; warns = []
+	enemies = []; bullets = []; parts = []; texts = []; tails = []; warns = []; rings = []
 	var w := worm
 	w.x = WW / 2.0
 	w.y = surface_at(WW / 2.0) + 140
@@ -237,7 +280,7 @@ func start_layer() -> void:
 	w.trail = []
 	for i in 200:
 		w.trail.append(Vector2(w.x, w.y + i * 2))
-	var boss_l := layer % 3 == 0
+	var boss_l := layer >= Data.RUN_LAYERS
 	var tut_l: bool = layer == 1 and not meta.tut
 	var place := func() -> float:
 		var x := 0.0
@@ -246,18 +289,19 @@ func start_layer() -> void:
 			if absf(x - WW / 2.0) >= 260:
 				break
 		return x
-	var nb := 1 if tut_l else (0 if boss_l else 1 + mini(layer, 4))
+	# в обучении врагов по одному приводит сам урок
+	var nb := 0 if tut_l else (0 if boss_l else 1 + mini(layer, 4))
 	for i in nb:
-		var elite: bool = route == "elite" and i == 0 and not tut_l
+		var elite: bool = route == "elite" and i == 0
 		var hp := (140.0 + layer * 40) * (2.0 if elite else 1.0)
-		var e := mk_enemy("base", WW / 2.0 + 420 if tut_l else place.call(), 0, hp, {"cd": 3.0, "spawn": 4.0, "elite": elite})
+		var e := mk_enemy("base", place.call(), 0, hp, {"cd": 3.0, "spawn": 4.0, "elite": elite})
 		carve_base(e)
 		enemies.append(e)
 	if boss_l:
 		var x := WW / 2.0 + 600
 		var hp := 900.0 + layer * 150
-		enemies.append(mk_enemy("boss", x, surface_at(x), hp, {"dir": -1.0, "st": "move", "t": 5.0, "cd": 2.0, "spawn": 6.0, "open": false, "ramT": 0.0}))
-	for i in (1 if tut_l else 2 + layer):
+		enemies.append(mk_enemy("boss", x, surface_at(x), hp, {"dir": -1.0, "st": "move", "t": Data.BOSS_FIRST_MOVE, "cd": 2.0, "spawn": 6.0, "open": false, "ramT": 0.0}))
+	for i in (0 if tut_l else 2 + layer):
 		enemies.append(mk_tank(place.call()))
 	if not tut_l:
 		for i in 1 + layer / 2:
@@ -275,11 +319,19 @@ func start_layer() -> void:
 		var y := surface_at(x) + 300 + randf() * 250
 		enemies.append(mk_enemy("chest", x, y, 1))
 		carve(x, y, 4, false)
-	tut = 0 if tut_l else null
-	tut_hide_t = -1.0
-	ui.set_layer_text(str(layer) + " · " + biome.name + (" · БОСС" if boss_l else ""))
-	ui.flash("Слой %d: Бур-комбайн!" % layer if boss_l else "Слой %d: %s" % [layer, biome.name])
+	tutor.stop()
+	ui.set_layer_text("обучение" if tut_l else "%d/%d · цель: Бур-комбайн" % [layer, Data.RUN_LAYERS])
+	if tut_l:
+		tutor.start()
+	elif boss_l:
+		ui.flash("Бур-комбайн! Дождись, пока он застрянет, и бей в днище снизу" if meta.get("seen", {}).has("boss_move") else "Бур-комбайн!", 3.5)
+	else:
+		ui.flash("Слой %d/%d: %s\nЦель — Бур-комбайн на %d-м слое" % [layer, Data.RUN_LAYERS, biome.name, Data.RUN_LAYERS], 3.0)
 	clear_t = 0.0
+	boss_time = 0.0
+	boss_strikes = 0
+	boss_hits = 0
+	won = false
 	ui.show_bossbar(boss_l)
 
 func carve_base(e: Dictionary) -> void:
@@ -316,25 +368,43 @@ func burst(x: float, y: float, n: int, col: Color, sp := 180.0, life := 0.6) -> 
 func dirt_color() -> Color:
 	return biome.m[1]
 
-func say(x: float, y: float, s: String, big := false, col = null) -> void:
-	if texts.size() > 60:
+## Надпись над полем боя. Надписи с одним ключом не копятся: новая сменяет старую,
+## а числа складываются (add). Уровень: 1 — главное, 2 — урон от каждого выстрела.
+func say(x: float, y: float, s: String, big := false, col = null, key = null, add := 0.0, level := 1) -> void:
+	if int(meta.opts.pop) < level:
+		return
+	var c: Color = col if col != null else (Color("#a6ed91") if big else Color.WHITE)
+	var long := 1.1 if big else 0.8
+	for q in texts:
+		if key != null and is_same(q.key, key) and q.level == level:
+			q.v += add
+			q.s = s % roundi(q.v) if add > 0 else s
+			q.l = long
+			q.c = c
+			q.big = big
+			return
+	if texts.size() > 12:
 		texts.pop_front()
-	var c: Color = col if col != null else (Color("#ffc94a") if big else Color.WHITE)
-	texts.append({"x": x + (randf() - 0.5) * 14, "y": y, "s": s, "l": 1.4 if big else 0.6, "big": big, "c": c})
+	# рядом уже есть надпись — встаём над ней, а не поверх
+	for q in texts:
+		if absf(q.x - x) < 80 and absf(q.y - y) < 20:
+			y = q.y - 22
+	texts.append({"x": x, "y": y, "s": s % roundi(add) if add > 0 else s, "l": long, "big": big, "c": c,
+		"key": key, "v": add, "level": level, "t": 0.0})
 
 func ore_mult() -> float:
 	var m := 1.0
 	var run := 0
 	for s in worm.segs:
 		if s.t == "magnet":
-			m += 0.4
+			m += 0.4 * s.pw
 			run += 1
 			if run == 3:
 				m += 0.4
 		else:
 			run = 0
 		if s.t == "sonar":
-			m += 0.25
+			m += 0.25 * s.pw
 	return m
 
 func carve(px: float, py: float, r: int, collect: bool) -> int:
@@ -359,11 +429,13 @@ func carve(px: float, py: float, r: int, collect: bool) -> int:
 	if collect and ore > 0:
 		worm.ore += ore * 0.25 * ore_mult()
 		if randf() < 0.5:
-			burst(px, py, 2, Color("#ffd84a"), 120, 0.4)
+			burst(px, py, 2, Color("#ed629f"), 120, 0.4)
 	return rock
 
 func explode(x: float, y: float, r: float, dmg: float, friendly := false) -> void:
 	carve(x, y, roundi(r / C), false)
+	if r < 60:
+		snd.play("boom", far(x, y))
 	burst(x, y, 18, Color("#ffb347"), 260, 0.5)
 	shake = maxf(shake, 6)
 	if friendly:
@@ -376,7 +448,9 @@ func explode(x: float, y: float, r: float, dmg: float, friendly := false) -> voi
 
 # ---------- тело ----------
 func runs() -> Array:
-	var s: Array = worm.segs
+	return runs_of(worm.segs)
+
+func runs_of(s: Array) -> Array:
 	var res: Array = []
 	res.resize(s.size())
 	res.fill(false)
@@ -400,9 +474,9 @@ func seg_dr(i: int) -> float:
 	var a = seg_at(i - 1)
 	var b = seg_at(i + 1)
 	if a and a.t == "armor":
-		dr *= 0.7
+		dr *= 1.0 - 0.3 * a.pw
 	if b and b.t == "armor":
-		dr *= 0.7
+		dr *= 1.0 - 0.3 * b.pw
 	if worm.segs[i].t == "armor" and i < tri_cache.size() and tri_cache[i]:
 		dr *= 0.5
 	return dr
@@ -429,10 +503,14 @@ func hit_seg(i: int, d: float) -> void:
 		if d <= 0:
 			return
 	s.hp -= d
-	burst(s.x, s.y, 4, Color("#ff5a3c"), 120, 0.3)
+	if tutor.on:
+		s.hp = maxf(s.hp, 5.0)
+	snd.play("hurt", 400.0, 1.25)
+	burst(s.x, s.y, 4, Color("#ed629f"), 120, 0.3)
 	if s.hp <= 0:
 		burst(s.x, s.y, 24, Data.MODS[s.t].c, 260, 0.8)
 		shake = 10
+		snd.play("lost")
 		var rest: Array = worm.segs.slice(i + 1)
 		worm.segs.resize(i)
 		if rest.size() > 0:
@@ -441,19 +519,26 @@ func hit_seg(i: int, d: float) -> void:
 				q.fy = q.y
 			tails.append({"segs": rest, "t": 6.0})
 			ui.flash("Хвост оторван! Подбери его головой")
+			tutor.hint("tail")
 		else:
-			ui.flash("Сегмент потерян!")
+			ui.note("Сегмент потерян", RED_NOTE)
 
-func hit_head(d: float) -> void:
+func hit_head(d: float, by := "огонь врагов") -> void:
 	worm.hp -= d
+	if tutor.on:
+		worm.hp = maxf(worm.hp, 25.0)
+	hurt_by = by
+	snd.play("hurt")
 	shake = maxf(shake, 5)
-	burst(worm.x, worm.y, 5, Color("#ff5a3c"), 140, 0.3)
+	burst(worm.x, worm.y, 5, Color("#ed629f"), 140, 0.3)
 	if worm.hp <= 0:
 		game_over()
 
+const RED_NOTE := Color("#ed629f")
+
 func damage_near(x: float, y: float, r: float, d: float) -> void:
 	if Vector2(worm.x - x, worm.y - y).length() < r:
-		hit_head(d)
+		hit_head(d, "взрыв")
 	for i in range(worm.segs.size() - 1, -1, -1):
 		if i >= worm.segs.size():
 			continue
@@ -464,16 +549,69 @@ func damage_near(x: float, y: float, r: float, d: float) -> void:
 func dmg_enemy(e: Dictionary, d: float, src := "") -> void:
 	if e.k == "chest":
 		return
-	if e.k == "boss" and not e.open and src != "breach":
-		d *= 0.2
-	e.hp -= d
+	if e.k == "boss" and src != "core":
+		if not e.open and src != "breach":
+			d *= 0.2
+		# добить комбайн может только точный удар снизу
+		e.hp = maxf(minf(e.hp, e.max * Data.BOSS_FLOOR), e.hp - d)
+	else:
+		e.hp -= d
 	e.hit = 0.1
-	if d >= 3:
-		var grey = Color("#999999") if e.k == "boss" and not e.open else null
-		say(e.x, e.y - hb(e)[2] - hb(e)[1] - 6, str(roundi(d)), false, grey)
+	# удар снизу показывает своё число сам, выстрелы видны по полоске прочности
+	if src != "breach" and src != "core":
+		var grey = Color("#b9bfd9") if e.k == "boss" and not e.open else null
+		say(e.x, e.y - hb(e)[2] - hb(e)[1] - 28, "%d", false, grey, e, maxf(d, 0.01), 2)
 
 
 # ---------- обновление ----------
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not event.is_pressed() or event.is_echo():
+		return
+	match (event as InputEventKey).keycode:
+		KEY_ESCAPE, KEY_P:
+			if ui.ov_set.visible:
+				ui.close_settings()
+			elif ui.ov_mods.visible:
+				ui.show_menu()
+			elif running or paused:
+				set_paused(not paused)
+		KEY_F11:
+			toggle_full()
+
+func toggle_full() -> void:
+	var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+	ui.render_settings()
+
+func _notification(what: int) -> void:
+	# ушёл в другое окно — червь не должен погибнуть сам; автотесты водят мышь сами и паузы не ждут
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and running and mouse_override == null:
+		set_paused(true)
+
+func set_paused(on: bool) -> void:
+	if on and not running:
+		return
+	paused = on
+	running = not on
+	ui.show_pause(on)
+
+## Пройти обучение ещё раз: подсказки первой встречи тоже вернутся.
+func teach() -> void:
+	meta.tut = 0
+	meta["seen"] = {}
+	begin()
+
+func skip_tutorial() -> void:
+	meta.tut = 1
+	save_meta()
+	begin()
+
+func leave_run() -> void:
+	tutor.stop()
+	paused = false
+	running = false
+	ui.show_menu()
+
 func _process(delta: float) -> void:
 	now += delta
 	mouse = mouse_override if mouse_override != null else get_viewport().get_mouse_position()
@@ -484,7 +622,20 @@ func _process(delta: float) -> void:
 		if hud_t <= 0:
 			ui.update_hud(worm, tri_cache)
 			hud_t = 0.1
-	queue_redraw()
+	loop_sounds(delta)
+	update_view()
+
+## Гул земли под червём, ветер наверху, бур комбайна. В меню остаётся только тихий ветер.
+func loop_sounds(dt: float) -> void:
+	var under: bool = running and not worm.air
+	snd.loop("dig", minf(1.0, Vector2(worm.vx, worm.vy).length() / 430.0) if under else 0.0, dt)
+	snd.loop("wind", (0.35 if under else 1.0) if running else 0.4, dt)
+	var bur := 0.0
+	if running:
+		for e in enemies:
+			if e.k == "boss" and e.st == "drill":
+				bur = clampf(1.3 - far(e.x, e.y) / 1100.0, 0.0, 1.0)
+	snd.loop("drill", bur, dt)
 
 func update(dt: float) -> void:
 	var w := worm
@@ -500,8 +651,12 @@ func update(dt: float) -> void:
 	var cool := 1.0
 	for s in w.segs:
 		if s.t == "cooler":
-			cool += 0.35
+			cool += 0.35 * s.pw
 	var use_boost: bool = boost and not w.oh
+	run_time += dt
+	if use_boost and not was_boost:
+		snd.play("dash")
+	was_boost = use_boost
 	if use_boost:
 		w.heat += 30 * dt
 	w.heat -= (6.0 if (w.air or not in_solid) else 38.0) * cool * dt
@@ -509,7 +664,9 @@ func update(dt: float) -> void:
 	if w.heat >= 100:
 		if not w.oh:
 			w.oh = true
+			snd.play("steam")
 			ui.flash("Перегрев! Ныряй остывать")
+			tutor.hint("heat")
 		w.heat = 100.0
 	if w.oh and w.heat < 40:
 		w.oh = false
@@ -526,6 +683,7 @@ func update(dt: float) -> void:
 		if not in_solid and w.y < surface_at(w.x) + C * 2:
 			w.air = true
 			shake = maxf(shake, 8)
+			snd.play("dirt")
 			burst(w.x, w.y, 26, dirt_color(), 300, 0.8)
 			breach_strike(use_boost)
 	else:
@@ -540,9 +698,12 @@ func update(dt: float) -> void:
 		if in_solid:
 			w.air = false
 			shake = maxf(shake, 5)
+			snd.play("dirt", 200.0, 0.8)
 			burst(w.x, w.y, 16, dirt_color(), 220, 0.6)
+	var prev_y: float = w.y
 	w.x += w.vx * dt
 	w.y += w.vy * dt
+	belly_strike(prev_y, use_boost)
 	if w.x < 20:
 		w.x = 20.0; w.vx = absf(w.vx); w.a = 0.0
 	if w.x > WW - 20:
@@ -590,8 +751,9 @@ func update(dt: float) -> void:
 			for q in T.segs:
 				w.segs.append(q)
 			tails.remove_at(i)
-			ui.flash("Хвост подобран!")
-			burst(w.x, w.y, 20, Color("#3fd6c0"), 200, 0.6)
+			snd.play("install")
+			ui.note("Хвост подобран")
+			burst(w.x, w.y, 20, Color("#a6ed91"), 200, 0.6)
 			continue
 		if T.t <= 0:
 			for q in T.segs:
@@ -605,19 +767,20 @@ func update(dt: float) -> void:
 		var pool: Array = Data.MODS.keys().filter(func(k): return has_mod(k) and k != "shield")
 		var t: String = pool.pick_random()
 		w.segs.append(mk_seg(t))
-		ui.flash("+ сегмент: " + Data.MODS[t].n)
-		burst(w.x, w.y, 20, Color("#ffd84a"), 200, 0.6)
+		snd.play("grow")
+		ui.note("Новый сегмент: " + Data.MODS[t].n)
+		burst(w.x, w.y, 20, Color("#ed629f"), 200, 0.6)
 	# пассивки
 	for i in w.segs.size():
 		var s: Dictionary = w.segs[i]
 		if s.t == "magnet":
 			for n in [seg_at(i - 1), seg_at(i + 1)]:
 				if n and n.t == "armor":
-					n.hp = minf(n.max, n.hp + 4 * dt)
+					n.hp = minf(n.max, n.hp + 4 * s.pw * dt)
 		if s.t == "shield":
 			s.shT -= dt
 			if s.shT <= 0:
-				s.sh = minf(40.0, s.sh + 8 * dt)
+				s.sh = minf(40.0 * s.pw, s.sh + 8 * s.pw * dt)
 	# стрельба
 	for i in w.segs.size():
 		var s: Dictionary = w.segs[i]
@@ -625,12 +788,12 @@ func update(dt: float) -> void:
 		if not Data.WEAP.has(s.t) or w.oh:
 			continue
 		var rate := 1.0
-		var hm := 1.0
+		var hm: float = s.pw  # сваренное оружие и бьёт, и греет сильнее
 		for n in [seg_at(i - 1), seg_at(i + 1)]:
 			if n and n.t == "gen":
-				rate *= 1.6
+				rate *= 1.0 + 0.6 * n.pw
 			if n and n.t == "cooler":
-				hm *= 0.5
+				hm *= 1.0 - 0.5 * n.pw
 		if i < tri_cache.size() and tri_cache[i]:
 			rate *= 1.5
 		s.cd -= dt * rate
@@ -653,14 +816,15 @@ func update(dt: float) -> void:
 				best = e
 		if s.t == "laser":
 			if best:
-				dmg_enemy(best, 22 * rate * dt, "laser")
+				dmg_enemy(best, 22 * s.pw * rate * dt, "laser")
 				s.beam = best
+				snd.play("laser", far(s.x, s.y))
 				w.heat += Data.MODS.laser.heat * hm * dt
 			continue
 		if s.cd > 0:
 			continue
 		if s.t == "mines":
-			bullets.append(mk_bullet(s.x, s.y, w.vx * 0.2, 40, true, 22, 3, {"bomb": true}))
+			bullets.append(mk_bullet(s.x, s.y, w.vx * 0.2, 40, true, 22 * s.pw, 3, {"bomb": true}))
 			s.cd = 1.6
 			w.heat += Data.MODS.mines.heat * hm
 			continue
@@ -669,17 +833,20 @@ func update(dt: float) -> void:
 		var ey: float = best.y - hb(best)[2]
 		var a := atan2(ey - s.y, best.x - s.x)
 		if s.t == "gun":
-			bullets.append(mk_bullet(s.x, s.y, cos(a) * 720, sin(a) * 720, true, 7, 0.8))
+			bullets.append(mk_bullet(s.x, s.y, cos(a) * 720, sin(a) * 720, true, 7 * s.pw, 0.8))
 			s.cd = 0.38
+			snd.play("gun", far(s.x, s.y))
 		elif s.t == "flak":
 			for k in 6:
 				var b := a + (randf() - 0.5) * 0.6
 				var v := 500 + randf() * 200
-				bullets.append(mk_bullet(s.x, s.y, cos(b) * v, sin(b) * v, true, 4, 0.45))
+				bullets.append(mk_bullet(s.x, s.y, cos(b) * v, sin(b) * v, true, 4 * s.pw, 0.45))
 			s.cd = 0.9
+			snd.play("flak", far(s.x, s.y))
 		else:
-			bullets.append(mk_bullet(s.x, s.y, cos(a) * 260, sin(a) * 260, true, 22, 3, {"hom": best, "rk": true}))
+			bullets.append(mk_bullet(s.x, s.y, cos(a) * 260, sin(a) * 260, true, 22 * s.pw, 3, {"hom": best, "rk": true}))
 			s.cd = 1.5
+			snd.play("rocket", far(s.x, s.y))
 		w.heat += Data.MODS[s.t].heat * hm
 	# враги
 	var tanks := enemies.filter(func(e): return e.k == "tank").size()
@@ -705,7 +872,7 @@ func update(dt: float) -> void:
 				if Vector2(w.x - e.x, w.y - (e.y - 16)).length() < 46:
 					dmg_enemy(e, H.ram * dt, "ram")
 					if randf() < 0.3:
-						burst(e.x, e.y - 16, 2, Color("#ff5a3c"), 160, 0.4)
+						burst(e.x, e.y - 16, 2, Color("#ed629f"), 160, 0.4)
 			"tank":
 				var sy := surface_at(e.x)
 				if e.y < sy:
@@ -744,13 +911,17 @@ func update(dt: float) -> void:
 				if e.cd <= 0 and under and (dx < 90 or (dx < 200 and boost)):
 					e.cd = 4.0
 					warns.append({"x": w.x, "y": w.y, "t": 1.3})
-					say(e.x, e.y - 40, "ЗАСЕК!", true, Color("#ff5a3c"))
+					snd.play("alarm")
+					tutor.hint("sensor")
+					say(e.x, e.y - 54, "засёк!", true, RED_NOTE, e)
 				if Vector2(w.x - e.x, w.y - (e.y - 12)).length() < 26:
 					e.hp = 0.0
 					e.eaten = true
 			"digger":
 				var d := Vector2(w.x - e.x, w.y - e.y).length()
 				e.cd -= dt
+				if d < 260:
+					tutor.hint("digger")
 				if d < 700:
 					var a := atan2(w.y - e.y, w.x - e.x)
 					e.a += clampf(Data.wrap_angle(a - e.a), -2 * dt, 2 * dt)
@@ -776,7 +947,8 @@ func update(dt: float) -> void:
 					var pool: Array = Data.MODS.keys().filter(func(k): return has_mod(k))
 					var t: String = pool.pick_random()
 					w.segs.append(mk_seg(t))
-					ui.flash("Тайник: " + Data.MODS[t].n + "!")
+					snd.play("unlock")
+					ui.note("Тайник: " + Data.MODS[t].n)
 			"boss":
 				boss_update(e, dt)
 			_:  # дрон
@@ -810,25 +982,25 @@ func update(dt: float) -> void:
 			w.hp = minf(w.max, w.hp + H.heal)
 			w.ore += 3
 			stats.eaten += 1
-			burst(e.x, e.y, 14, Color("#ff5a3c"), 200, 0.5)
-			say(e.x, e.y - 30, "+%d HP" % H.heal, false, Color("#7ee07e"))
+			burst(e.x, e.y, 14, Color("#ed629f"), 200, 0.5)
+			snd.play("eat")
+			say(w.x, w.y - 44, "+%d", false, Color("#a6ed91"), w, H.heal)
 		if e.k == "base":
 			explode(e.x, e.y - 10, 70, 0, true)
+			snd.play("bigboom", far(e.x, e.y) * 0.5)
 			stats.bases += 1
 			ui.flash("Элитная база разрушена! +2 жетона" if e.elite else "База уничтожена!")
 			shake = 16
 			w.ore += 8
 			if e.elite:
 				add_tokens(2)
-			if tut != null:
-				tut = 3
 		elif e.k == "boss":
 			explode(e.x, e.y - 20, 120, 0, true)
+			snd.play("bigboom")
 			shake = 30
-			ui.flash("Бур-комбайн уничтожен! +3 жетона")
-			add_tokens(3)
-			for k in 3:
-				w.segs.append(mk_seg("armor"))
+			won = true
+			ui.flash("Бур-комбайн уничтожен!")
+			add_tokens(4)
 		elif e.k != "chest":
 			burst(e.x, e.y, 12, Color("#ffb347"), 200, 0.5)
 		enemies.erase(e)
@@ -887,7 +1059,7 @@ func update(dt: float) -> void:
 							burst(b.x, b.y, 10, Color("#ff9f43"), 200, 0.4)
 							for o in enemies:
 								if o != e and o.k != "chest" and Vector2(o.x - b.x, o.y - b.y).length() < 40:
-									dmg_enemy(o, 8)
+									dmg_enemy(o, b.d * 8.0 / 22.0)
 					dead = true
 					break
 		elif not dead and not b.mortar:
@@ -906,9 +1078,14 @@ func update(dt: float) -> void:
 	for i in range(texts.size() - 1, -1, -1):
 		var q: Dictionary = texts[i]
 		q.l -= dt
-		q.y -= 30 * dt
+		q.t += dt
+		q.y -= 16 * dt
 		if q.l <= 0:
 			texts.remove_at(i)
+	for i in range(rings.size() - 1, -1, -1):
+		rings[i].l -= dt * 2.2
+		if rings[i].l <= 0:
+			rings.remove_at(i)
 	for i in range(parts.size() - 1, -1, -1):
 		var q: Dictionary = parts[i]
 		q.l -= dt
@@ -926,16 +1103,28 @@ func update(dt: float) -> void:
 	cam.x = clampf(cam.x, 0, maxf(0, WW - vs.x))
 	cam.y = clampf(cam.y, -300, maxf(-300, WH - vs.y))
 	shake = maxf(0.0, shake - 30 * dt)
-	tutorial(dt)
+	tutor.update(dt)
 	var left := enemies.filter(func(e): return e.k == "base" or e.k == "boss").size()
 	ui.set_targets(left)
 	for e in enemies:
 		if e.k == "boss":
-			ui.update_boss(maxf(0, e.hp / e.max), "— ЯДРО ОТКРЫТО, бей снизу!" if e.open else "— броня: урон ×0.2")
+			boss_time += dt
+			tutor.hint("boss_stuck" if e.open else ("boss_drill" if e.st == "drill" else "boss_move"))
+			var hint := "— днище закрыто, готовь подкоп"
+			if e.open:
+				hint = "— ЗАСТРЯЛ! Бей в ядро снизу: %d с" % ceili(e.t)
+			elif e.st == "drill":
+				hint = "— бурит, не лезь под бур"
+			ui.update_boss(maxf(0, e.hp / e.max), hint)
 			break
-	if left == 0 and running:
+	if left == 0 and running and not tutor.on:
 		clear_t += dt
+		if won:
+			if clear_t > 1.6:
+				victory()
+			return
 		if clear_t > 0.1 and clear_t - dt <= 0.1:
+			snd.play("clear")
 			ui.flash("Слой зачищен! +1 жетон")
 			add_tokens(1)
 		if clear_t > 2:
@@ -954,20 +1143,29 @@ func boss_update(e: Dictionary, dt: float) -> void:
 		e.x += e.dir * (55 + layer * 3) * dt
 		if e.x < 150 or e.x > WW - 150:
 			e.dir *= -1
-		e.y = surface_at(e.x)
+		# опирается на гусеницы, а не проваливается в норы червя
+		e.y = minf(surface_at(e.x), minf(surface_at(e.x - 30), surface_at(e.x + 30)))
 		if e.t <= 0:
 			e.st = "drill"
-			e.t = 3.8
-			e.open = true
-			ui.flash("Комбайн бурит — ядро открыто!")
-	else:
-		carve(e.x, e.y + 20 + (3.8 - e.t) * 28, 5, false)
+			e.t = Data.BOSS_DRILL
+			pack_ground(e)
+	elif e.st == "drill":
+		carve(e.x, e.y + 5 + (Data.BOSS_DRILL - e.t) * 6, 3, false)
 		if randf() < 0.5:
 			burst(e.x, e.y + 10, 2, dirt_color(), 160, 0.4)
+		if e.ramT <= 0 and absf(w.x - e.x) < 40 and w.y > e.y and w.y < e.y + 80:
+			hit_head(10, "бур")
+			e.ramT = 0.5
 		if e.t <= 0:
-			e.st = "move"
-			e.t = 5.5
-			e.open = false
+			e.st = "stuck"
+			e.t = Data.BOSS_STUCK
+			e.open = true
+			snd.play("stuck")
+			ui.flash("Бур застрял — днище открыто!")
+	elif e.t <= 0:
+		e.st = "move"
+		e.t = Data.BOSS_MOVE
+		e.open = false
 	e.cd -= dt
 	if e.cd <= 0:
 		var tgt = nearest_exposed(e.x, e.y - 50, 560)
@@ -983,10 +1181,49 @@ func boss_update(e: Dictionary, dt: float) -> void:
 	if Vector2(w.x - e.x, w.y - (e.y - 30)).length() < 70:
 		dmg_enemy(e, Data.HEADS[head_kind].ram * 0.5 * dt, "ram")
 		if e.ramT <= 0:
-			hit_head(4)
+			hit_head(4, "броня")
 			e.ramT = 0.5
 	if e.ramT > 0:
 		e.ramT -= dt
+
+## Комбайн утрамбовывает землю под собой: старые норы не мешают разогнаться для удара.
+func pack_ground(e: Dictionary) -> void:
+	var cx := floori(e.x / C)
+	var cy := floori(e.y / C)
+	for y in range(cy, cy + 26):
+		for x in range(cx - 13, cx + 14):
+			if get_cell(x, y) != 5:
+				setc(x, y, 2)
+
+## Удар по днищу считается, когда голова пересекает его линию снизу вверх,
+## а не в момент выхода из земли: иначе удар из-под бура терялся бы в яме.
+func belly_strike(prev_y: float, boosted: bool) -> void:
+	var w := worm
+	if w.vy > -100:
+		return
+	for e in enemies:
+		if e.k != "boss" or e.hp <= 0:
+			continue
+		var line: float = e.y + 25
+		var dx := absf(w.x - e.x)
+		if prev_y <= line or w.y > line or dx > Data.BOSS_BELLY:
+			continue
+		boss_strikes += 1
+		var core: bool = e.open and dx <= Data.BOSS_CORE
+		var k := 0.02
+		if core:
+			k = 0.34 if boosted else 0.25
+			boss_hits += 1
+		elif e.open:
+			k = 0.05
+		var dmg := ceili(e.max * k * Data.HEADS[head_kind].breach)
+		dmg_enemy(e, dmg, "core" if core else "breach")
+		if core:
+			strike_fx(e, dmg, boosted)
+		else:
+			shake = maxf(shake, 8)
+			snd.play("stuck", 500.0, 1.5)
+			say(e.x, e.y - 84, "мимо ядра" if e.open else "броня", true, Color("#c7c9e6"), "strike")
 
 func breach_strike(boosted: bool) -> void:
 	var w := worm
@@ -998,21 +1235,19 @@ func breach_strike(boosted: bool) -> void:
 			var dmg := roundi(e.max * (0.55 if boosted else 0.35) * H.breach)
 			dmg_enemy(e, dmg, "breach")
 			strike_fx(e, dmg, boosted)
-		if e.k == "boss" and absf(w.x - e.x) < 90 and absf(w.y - e.y) < 120:
-			var dmg := roundi(e.max * ((0.2 if boosted else 0.13) if e.open else 0.03) * H.breach)
-			dmg_enemy(e, dmg, "breach")
-			strike_fx(e, dmg, boosted)
 		if (e.k == "bunker" or e.k == "sensor" or e.k == "tank") and absf(w.x - e.x) < 50 and absf(w.y - e.y) < 80:
 			dmg_enemy(e, 999, "breach")
 
 func strike_fx(e: Dictionary, dmg: int, boosted: bool) -> void:
 	shake = 20
 	worm.vy -= 220
-	burst(e.x, e.y - 10, 40, Color("#ff5a3c"), 340, 0.9)
+	burst(e.x, e.y - 10, 40, Color("#ed629f"), 340, 0.9)
 	burst(e.x, e.y, 30, dirt_color(), 300, 0.8)
-	say(e.x, e.y - 80, "УДАР СНИЗУ −%d%s" % [dmg, " (рывок!)" if boosted else ""], true)
-	if tut == 1:
-		tut = 2
+	snd.play("breach", 0.0, 0.85 if boosted else 1.0)
+	rings.append({"x": e.x, "y": e.y, "l": 1.0, "r": 130.0 if boosted else 90.0})
+	# слова нужны, пока игрок учится; дальше хватает числа и круга
+	say(e.x, e.y - 84, ("удар снизу −%d" if tutor.on else "−%d") % dmg, true, null, "strike")
+	tutor.struck()
 
 func nearest_exposed(x: float, y: float, r: float):
 	var best = null
@@ -1041,38 +1276,49 @@ func los(x0: float, y0: float, x1: float, y1: float) -> bool:
 	return true
 
 func shoot_at(x: float, y: float, t: Dictionary, sp: float, d: float) -> void:
+	snd.play("gun", far(x, y) + 250.0, 0.7)
 	var a := atan2(t.y - y, t.x - x) + (randf() - 0.5) * 0.12
 	bullets.append(mk_bullet(x, y, cos(a) * sp, sin(a) * sp, false, d, 1.6))
 
 
-# ---------- обучение ----------
-func tutorial(dt: float) -> void:
-	if tut == null:
-		ui.set_tip("")
-		return
-	if tut == 0:
-		tut_moved += Vector2(worm.vx, worm.vy).length() / 60.0
-		ui.set_tip("Веди курсор — голова плывёт за ним. Пройди под землёй вправо, к базе.")
-		if tut_moved > 250:
-			tut = 1
-	elif tut == 1:
-		ui.set_tip("Встань под мигающей меткой и рвани вверх (ЛКМ): удар снизу сносит треть базы, с рывком — половину.")
-	elif tut == 2:
-		ui.set_tip("Добей базу: турели стреляют, пока сегменты на воздухе, а голова таранит. Перегрелся — ныряй остывать.")
-	elif tut == 3:
-		ui.set_tip("Отлично! Дальше без подсказок. Глотай танки головой — это лечит.")
-		if not meta.tut:
-			meta.tut = 1
-			save_meta()
-		tut_hide_t = 3.5
-		tut = 4
-	else:
-		tut_hide_t -= dt
-		if tut_hide_t <= 0:
-			tut = null
-
-
 # ---------- отрисовка ----------
+func draw_sky() -> void:
+	if worm.is_empty():
+		return
+	var vs := get_viewport_rect().size
+	var W := vs.x
+	var H := vs.y
+	bg.draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(W, 0), Vector2(W, H), Vector2(0, H)]),
+		PackedColorArray([biome.sky[0], biome.sky[0], biome.sky[1], biome.sky[1]]))
+	if draw_backdrop(W, H):
+		return
+	# нет картинки фона — холмы кодом
+	bg.draw_set_transform_matrix(Transform2D(0, view_off))
+	var hills := PackedVector2Array([Vector2(cam.x, WH)])
+	var hx := cam.x
+	while hx <= cam.x + W + 40:
+		hills.append(Vector2(hx, surface_at(hx) - 80 - sin((hx + cam.x * 0.4) / 180.0) * 40))
+		hx += 40
+	hills.append(Vector2(cam.x + W + 40, WH))
+	bg.draw_colored_polygon(hills, Color(0, 0, 0, 0.13))
+
+## Сдвиг камеры с тряской, общий для всех слоёв, и свежая сетка для шейдера.
+func update_view() -> void:
+	var sh: float = shake * float(meta.opts.shake)
+	view_off = Vector2(-roundf(cam.x) + (randf() - 0.5) * sh, -roundf(cam.y) + (randf() - 0.5) * sh)
+	ground.position = view_off
+	if dirty or terrain_tex == null:
+		var image := Image.create_from_data(GW, GH, false, Image.FORMAT_R8, grid)
+		if terrain_tex == null:
+			terrain_tex = ImageTexture.create_from_image(image)
+			ground.material.set_shader_parameter("cells", terrain_tex)
+			ground.queue_redraw()
+		else:
+			terrain_tex.update(image)
+		dirty = false
+	bg.queue_redraw()
+	queue_redraw()
+
 func _draw() -> void:
 	if worm.is_empty():
 		return
@@ -1080,77 +1326,63 @@ func _draw() -> void:
 	var W := vs.x
 	var H := vs.y
 	var w := worm
-	# небо
-	draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(W, 0), Vector2(W, H), Vector2(0, H)]),
-		PackedColorArray([biome.sky[0], biome.sky[0], biome.sky[1], biome.sky[1]]))
-	var off := Vector2(-roundf(cam.x) + (randf() - 0.5) * shake, -roundf(cam.y) + (randf() - 0.5) * shake)
-	var base_xf := Transform2D(0, off)
+	var base_xf := Transform2D(0, view_off)
 	draw_set_transform_matrix(base_xf)
-	# дальние холмы
-	var hills := PackedVector2Array([Vector2(cam.x, WH)])
-	var hx := cam.x
-	while hx <= cam.x + W + 40:
-		hills.append(Vector2(hx, surface_at(hx) - 80 - sin((hx + cam.x * 0.4) / 180.0) * 40))
-		hx += 40
-	hills.append(Vector2(cam.x + W + 40, WH))
-	draw_colored_polygon(hills, Color(0, 0, 0, 0.13))
-	# тёмная подложка под землёй
-	var back := PackedVector2Array([Vector2(0, WH)])
-	for x in range(0, GW + 1, 4):
-		back.append(Vector2(x * C, surf[mini(GW - 1, x)] * C + C * 3))
-	back.append(Vector2(WW, WH))
-	draw_colored_polygon(back, Color("#0b0706"))
-	# земля
-	if dirty or terrain_tex == null:
-		var image := Image.create_from_data(GW, GH, false, Image.FORMAT_RGBA8, img_data)
-		if terrain_tex == null:
-			terrain_tex = ImageTexture.create_from_image(image)
-		else:
-			terrain_tex.update(image)
-		dirty = false
-	draw_texture_rect(terrain_tex, Rect2(0, 0, WW, WH), false)
 	# предупреждения
 	for q in warns:
-		draw_arc(Vector2(q.x, q.y), 56 * (1 - q.t / 1.6) + 10, 0, TAU, 32, Color(1, 0.24, 0.16, 0.5 + 0.5 * sin(now * 1000 / 60.0)), 3)
+		draw_arc(Vector2(q.x, q.y), 56 * (1 - q.t / 1.6) + 10, 0, TAU, 32, Color(0.93, 0.38, 0.62, 0.5 + 0.5 * sin(now * 1000 / 60.0)), 3)
 	# враги
 	for e in enemies:
 		draw_enemy(e, w)
 	# хвосты
 	for T in tails:
 		var bl: bool = T.t < 2 and int(now * 1000 / 120) % 2 == 1
-		for q in T.segs:
-			draw_seg(q.fx, q.fy, q, false, 0.35 if bl else 0.85)
+		for i in T.segs.size():
+			var q: Dictionary = T.segs[i]
+			var near: Dictionary = T.segs[maxi(0, i - 1)]
+			var back_one: Dictionary = T.segs[mini(T.segs.size() - 1, i + 1)]
+			draw_seg(q.fx, q.fy, q, false, 0.35 if bl else 0.85, Vector2(near.fx - back_one.fx, near.fy - back_one.fy).angle())
 		text(T.segs[0].fx, T.segs[0].fy - 26, "подбери: %d с" % ceili(T.t), 12, Color.WHITE, false)
 	# червь
+	draw_tail(w)
 	for i in range(w.segs.size() - 1, -1, -1):
 		var s: Dictionary = w.segs[i]
 		var tri: bool = i < tri_cache.size() and tri_cache[i]
-		draw_seg(s.x, s.y, s, tri, 1.0 if s.air else 0.8)
+		var front := Vector2(w.x, w.y) if i == 0 else Vector2(w.segs[i - 1].x, w.segs[i - 1].y)
+		draw_seg(s.x, s.y, s, tri, 1.0 if s.air else 0.8, (front - Vector2(s.x, s.y)).angle())
 		if s.beam and s.beam.hp > 0:
 			draw_line(Vector2(s.x, s.y), Vector2(s.beam.x, s.beam.y - hb(s.beam)[2]), Color("#ff4f8b"), 3 + sin(now * 1000 / 30.0))
 		if shield_for(i):
-			draw_arc(Vector2(s.x, s.y), 18, 0, TAU, 24, Color(0.56, 0.91, 1, 0.5), 2)
+			draw_arc(Vector2(s.x, s.y), 22, 0, TAU, 24, Color(0.56, 0.91, 1, 0.5), 2)
 	draw_head(w, base_xf)
 	draw_set_transform_matrix(base_xf)
 	if w.heat > 60:
-		draw_circle(Vector2(w.x, w.y), 24, Color(1, 0.54, 0.24, (w.heat - 60) / 80.0))
+		draw_circle(Vector2(w.x, w.y), 24, Color(0.93, 0.38, 0.62, (w.heat - 60) / 80.0))
 	for b in bullets:
 		var col: Color
 		if b.f:
 			col = Color("#ff9f43") if b.rk else (Color("#9be36a") if b.bomb else Color("#bffff4"))
 		else:
-			col = Color("#222222") if b.mortar else Color("#ff5a3c")
+			col = Color("#222222") if b.mortar else Color("#ed629f")
 		draw_circle(Vector2(b.x, b.y), 4.5 if (b.rk or b.mortar or b.bomb) else 2.5, col)
+	tutor.draw()
 	for p in parts:
 		var c: Color = p.c
 		c.a = clampf(p.l * 2, 0, 1)
-		draw_rect(Rect2(p.x - 2, p.y - 2, 4, 4), c)
+		# осколки, а не квадраты
+		var spin: float = p.l * 9.0 + p.vx
+		var at := Vector2(p.x, p.y)
+		draw_primitive(PackedVector2Array([at + Vector2.from_angle(spin) * 4.5, at + Vector2.from_angle(spin + 2.3) * 3.0, at + Vector2.from_angle(spin + 4.2) * 3.5]), PackedColorArray([c, c, c]), PackedVector2Array())
 	for q in texts:
-		var a := minf(1.0, q.l * 2)
+		var a := minf(1.0, q.l * 2.5)
 		var c: Color = q.c
 		c.a = a
-		text(q.x + 1.5, q.y + 1.5, q.s, 16 if q.big else 12, Color(0, 0, 0, a), true)
-		text(q.x, q.y, q.s, 16 if q.big else 12, c, true)
+		# появляется чуть крупнее и сразу садится в свой размер
+		var size := (18 if q.big else 13) + roundi(6 * maxf(0.0, 1.0 - q.t * 8))
+		draw_string_outline(font_title, Vector2(q.x - 200, q.y), q.s, HORIZONTAL_ALIGNMENT_CENTER, 400, size, 6, Color(0.1, 0.105, 0.2, a))
+		text(q.x, q.y, q.s, size, c, true)
+	for q in rings:
+		draw_arc(Vector2(q.x, q.y), q.r * (1.0 - q.l * q.l), 0, TAU, 40, Color(0.65, 0.93, 0.57, q.l), 2 + 5 * q.l)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 	# метки за краем экрана
 	var sonar := false
@@ -1164,14 +1396,81 @@ func _draw() -> void:
 		var y: float = e.y - cam.y
 		if x > 0 and x < W and y > 0 and y < H:
 			continue
-		var col := Color("#ffc94a") if e.k == "chest" else (Color("#c7b2ff") if e.k == "digger" else Color("#ff5a3c"))
-		draw_circle(Vector2(clampf(x, 14, W - 14), clampf(y, 14, H - 14)), 10 if e.k == "boss" else 7, col)
+		var col := Color("#a6ed91") if e.k == "chest" else (Color("#c7b2ff") if e.k == "digger" else Color("#ed629f"))
+		# стрелка к цели и расстояние; отступы — под верхнюю и нижнюю панели
+		var tip := Vector2(clampf(x, 26, W - 26), clampf(y, 66, H - 76))
+		var dir := (Vector2(x, y) - tip).normalized()
+		var r := 14.0 if e.k == "boss" else 10.0
+		draw_colored_polygon(PackedVector2Array([tip + dir * r * 1.4, tip + dir.rotated(2.4) * r, tip + dir.rotated(-2.4) * r]), col)
+		text(clampf(tip.x, 40, W - 40), tip.y + 28, "%d м" % roundi(Vector2(e.x - w.x, e.y - w.y).length() / 10.0), 12, Color.WHITE, false)
+	if running and w.hp < w.max * 0.3:
+		danger_edges(W, H, 0.28 + 0.12 * sin(now * 5))
 	if running:
 		draw_arc(mouse, 8, 0, TAU, 20, Color(1, 1, 1, 0.53), 2)
 
+## Розовые края экрана: здоровья меньше трети.
+func danger_edges(W: float, H: float, a: float) -> void:
+	var on := Color(0.93, 0.38, 0.62, a)
+	var no := Color(on, 0)
+	var d := 90.0
+	draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(d, d), Vector2(d, H - d), Vector2(0, H)]), PackedColorArray([on, no, no, on]))
+	draw_polygon(PackedVector2Array([Vector2(W, 0), Vector2(W - d, d), Vector2(W - d, H - d), Vector2(W, H)]), PackedColorArray([on, no, no, on]))
+	draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(W, 0), Vector2(W - d, d), Vector2(d, d)]), PackedColorArray([on, on, no, no]))
+	draw_polygon(PackedVector2Array([Vector2(0, H), Vector2(W, H), Vector2(W - d, H - d), Vector2(d, H - d)]), PackedColorArray([on, on, no, no]))
+
 func text(x: float, y: float, s: String, size: int, col: Color, title := true) -> void:
 	var f := font_title if title else font_body
+	if not title:
+		# подсказки читаются и на светлом песке
+		draw_string(f, Vector2(x - 199, y + 1), s, HORIZONTAL_ALIGNMENT_CENTER, 400, size, Color(0.1, 0.105, 0.2, col.a))
 	draw_string(f, Vector2(x - 200, y), s, HORIZONTAL_ALIGNMENT_CENTER, 400, size, col)
+
+## Дальний план: картинка едет медленнее земли и повторяется зеркально, чтобы не было шва.
+func draw_backdrop(W: float, H: float) -> bool:
+	var t := Art.tex("backdrop")
+	if t == null:
+		return false
+	var size := Vector2(t.get_size()) * (H * 0.85 / t.get_height())
+	var ground := surface_at(clampf(cam.x + W / 2, 0, WW - 1.0)) - cam.y
+	var y := minf(0.0, ground - size.y * 0.8)
+	var i := floori(cam.x * 0.25 / size.x)
+	while i * size.x - cam.x * 0.25 < W:
+		var x := i * size.x - cam.x * 0.25
+		# отрицательная ширина отражает картинку на том же месте
+		bg.draw_texture_rect(t, Rect2(x, y, -size.x if posmod(i, 2) == 1 else size.x, size.y), false, biome.sky[0].lerp(Color.WHITE, 0.6))
+		i += 1
+	return true
+
+## Спрайт шириной wd. foot: точка p внизу по центру, иначе в середине. Возвращает false, если файла нет.
+func sprite(name: String, p: Vector2, wd: float, foot := false, rot := 0.0, tint := Color.WHITE, mirror := Vector2.ONE) -> bool:
+	var t := Art.tex(name)
+	if t == null:
+		return false
+	var size := Vector2(wd, wd * t.get_height() / t.get_width())
+	var xf := Transform2D(0, Vector2(-roundf(cam.x), -roundf(cam.y)))
+	draw_set_transform_matrix(xf * Transform2D(rot, mirror, 0, p))
+	draw_texture_rect(t, Rect2(Vector2(-size.x / 2, -size.y if foot else -size.y / 2), size), false, tint)
+	draw_set_transform_matrix(xf)
+	return true
+
+## Деталь червя смотрит вправо; когда он ползёт влево, она переворачивается, и турель остаётся сверху.
+## body — высота самого тела: турель торчит над ним и не сдвигает сегмент с линии червя.
+func worm_part(name: String, p: Vector2, wd: float, ang: float, tint := Color.WHITE, body := 0.0) -> bool:
+	var up := -1.0 if cos(ang) < 0 else 1.0
+	var t := Art.tex(name)
+	if t != null and body > 0.0:
+		p += Vector2(0, -up * maxf(0.0, wd * t.get_height() / t.get_width() - body) / 2).rotated(ang)
+	return sprite(name, p, wd, false, ang, tint, Vector2(1, up))
+
+func draw_tail(w: Dictionary) -> void:
+	var last := Vector2(w.x, w.y)
+	var ang: float = w.a
+	if not w.segs.is_empty():
+		var s: Dictionary = w.segs[-1]
+		var front := last if w.segs.size() == 1 else Vector2(w.segs[-2].x, w.segs[-2].y)
+		last = Vector2(s.x, s.y)
+		ang = (front - last).angle()
+	worm_part("tail", last - Vector2(cos(ang), sin(ang)) * 28, 40, ang)
 
 func half_disc(c: Vector2, r: float, col: Color) -> void:
 	var pts := PackedVector2Array()
@@ -1183,66 +1482,89 @@ func half_disc(c: Vector2, r: float, col: Color) -> void:
 func draw_enemy(e: Dictionary, w: Dictionary) -> void:
 	var fl: bool = e.hit > 0
 	var white := Color.WHITE
+	var tint := Color(2.6, 2.6, 2.6) if fl else white
+	var side := Vector2(-1.0 if w.x < e.x else 1.0, 1)
+	var at := Vector2(e.x, e.y)
 	match e.k:
 		"base":
 			var pt := now * 1000 / 300.0
 			var wy: float = e.y + 70
-			var col := Color(1, 0.35, 0.24, 0.45 + 0.35 * sin(pt))
+			var col := Color(0.93, 0.38, 0.62, 0.45 + 0.35 * sin(pt))
 			draw_dashed_line(Vector2(e.x, e.y + 6), Vector2(e.x, wy - 14), col, 3, 6)
-			draw_circle(Vector2(e.x, wy), 12 + 3 * sin(pt), Color(1, 0.35, 0.24, 0.25))
+			draw_circle(Vector2(e.x, wy), 12 + 3 * sin(pt), Color(0.93, 0.38, 0.62, 0.25))
 			draw_arc(Vector2(e.x, wy), 12 + 3 * sin(pt), 0, TAU, 24, col, 3)
-			if not w.air:
+			if not w.air and tutor.on:
 				text(e.x, wy + 30, "вынырни здесь ↑", 12, white, false)
-			draw_rect(Rect2(e.x - 32, e.y - 38, 64, 38), white if fl else Color("#3a3f47"))
-			draw_rect(Rect2(e.x - 32, e.y - 38, 64, 6), Color("#ffc94a") if e.elite else Color("#ff5a3c"))
-			draw_rect(Rect2(e.x - 6, e.y - 56, 12, 20), Color("#22262b"))
-			draw_rect(Rect2(e.x - 22, e.y - 26, 8, 8), Color("#ffd84a"))
-			draw_rect(Rect2(e.x + 14, e.y - 26, 8, 8), Color("#ffd84a"))
+			if not sprite("base_elite" if e.elite and Art.tex("base_elite") else "base", at + Vector2(0, 2), 80, true, 0, tint):
+				draw_rect(Rect2(e.x - 32, e.y - 38, 64, 38), white if fl else Color("#39466b"))
+				draw_rect(Rect2(e.x - 32, e.y - 38, 64, 6), Color("#a6ed91") if e.elite else Color("#ed629f"))
+				draw_rect(Rect2(e.x - 6, e.y - 56, 12, 20), Color("#191b32"))
+				draw_rect(Rect2(e.x - 22, e.y - 26, 8, 8), Color("#ed629f"))
+				draw_rect(Rect2(e.x + 14, e.y - 26, 8, 8), Color("#ed629f"))
 			hp_bar(e.x, e.y - 64, 60, e.hp / e.max)
 		"tank":
-			draw_rect(Rect2(e.x - 12, e.y - 10, 24, 10), white if fl else Color("#2b2f35"))
-			draw_rect(Rect2(e.x - 8, e.y - 16, 16, 6), Color("#ff5a3c"))
-			draw_rect(Rect2(e.x - 12, e.y - 3, 24, 3), Color("#111111"))
+			if not sprite("tank", at + Vector2(0, 1), 40, true, 0, tint, side):
+				draw_rect(Rect2(e.x - 12, e.y - 10, 24, 10), white if fl else Color("#2b3152"))
+				draw_rect(Rect2(e.x - 8, e.y - 16, 16, 6), Color("#ed629f"))
+				draw_rect(Rect2(e.x - 12, e.y - 3, 24, 3), Color("#111111"))
 			if e.hp < e.max:
 				hp_bar(e.x, e.y - 22, 24, e.hp / e.max)
 		"bunker":
-			half_disc(Vector2(e.x, e.y), 18, white if fl else Color("#4a3f37"))
-			var rot := -PI / 2 + (0.5 if w.x > e.x else -0.5)
-			var c := Vector2(e.x, e.y - 12)
-			var dir := Vector2(cos(rot), sin(rot))
-			draw_line(c, c + dir * 18, Color("#222222"), 6)
+			if not sprite("bunker", at + Vector2(0, 2), 46, true, 0, tint, side):
+				half_disc(Vector2(e.x, e.y), 18, white if fl else Color("#39466b"))
+				var rot := -PI / 2 + (0.5 if w.x > e.x else -0.5)
+				var c := Vector2(e.x, e.y - 12)
+				var dir := Vector2(cos(rot), sin(rot))
+				draw_line(c, c + dir * 18, Color("#222222"), 6)
 			if e.hp < e.max:
 				hp_bar(e.x, e.y - 26, 30, e.hp / e.max)
 		"sensor":
-			draw_rect(Rect2(e.x - 2, e.y - 30, 4, 30), white if fl else Color("#2b2f35"))
-			draw_circle(Vector2(e.x, e.y - 32), 5, Color("#555555") if e.cd > 0 else Color(1, 0.24, 0.16, 0.6 + 0.4 * sin(now * 1000 / 120.0)))
+			if not sprite("sensor", at + Vector2(0, 2), 19, true, 0, tint if e.cd <= 0 or fl else Color(0.6, 0.6, 0.7)):
+				draw_rect(Rect2(e.x - 2, e.y - 30, 4, 30), white if fl else Color("#2b3152"))
+				draw_circle(Vector2(e.x, e.y - 32), 5, Color("#555555") if e.cd > 0 else Color(0.93, 0.38, 0.62, 0.6 + 0.4 * sin(now * 1000 / 120.0)))
 			if not w.air and absf(w.x - e.x) < 260:
-				draw_arc(Vector2(e.x, e.y), 90, 0, PI, 24, Color(1, 0.24, 0.16, 0.25), 2)
-				dashed_arc(Vector2(e.x, e.y), 200, Color(1, 0.24, 0.16, 0.25))
+				draw_arc(Vector2(e.x, e.y), 90, 0, PI, 24, Color(0.93, 0.38, 0.62, 0.25), 2)
+				dashed_arc(Vector2(e.x, e.y), 200, Color(0.93, 0.38, 0.62, 0.25))
 		"digger":
-			draw_circle(Vector2(e.x, e.y), 13, white if fl else Color("#a33b2a"))
-			var xf := Transform2D(e.a, Vector2(e.x, e.y))
-			draw_colored_polygon(PackedVector2Array([xf * Vector2(10, -7), xf * Vector2(22, 0), xf * Vector2(10, 7)]), Color("#dddddd"))
+			if not worm_part("digger", at, 42, e.a, tint):
+				draw_circle(Vector2(e.x, e.y), 13, white if fl else Color("#6a4f8f"))
+				var xf := Transform2D(e.a, Vector2(e.x, e.y))
+				draw_colored_polygon(PackedVector2Array([xf * Vector2(10, -7), xf * Vector2(22, 0), xf * Vector2(10, 7)]), Color("#dddddd"))
 			if e.hp < e.max:
 				hp_bar(e.x, e.y - 20, 24, e.hp / e.max)
 		"chest":
-			draw_circle(Vector2(e.x, e.y), 26, Color(1, 0.79, 0.29, 0.25 + 0.2 * sin(now * 1000 / 200.0)))
-			draw_rect(Rect2(e.x - 10, e.y - 8, 20, 16), Color("#ffc94a"))
-			draw_rect(Rect2(e.x - 10, e.y - 8, 20, 16), Color("#5a3a10"), false, 2)
+			draw_circle(Vector2(e.x, e.y), 26, Color(0.65, 0.93, 0.57, 0.25 + 0.2 * sin(now * 1000 / 200.0)))
+			if not sprite("chest", at, 32):
+				draw_rect(Rect2(e.x - 10, e.y - 8, 20, 16), Color("#a6ed91"))
+				draw_rect(Rect2(e.x - 10, e.y - 8, 20, 16), Color("#5a3a10"), false, 2)
 		"boss":
-			draw_rect(Rect2(e.x - 62, e.y - 60, 124, 52), white if fl else Color("#3a3f47"))
-			draw_rect(Rect2(e.x - 66, e.y - 12, 132, 12), Color("#111111"))
-			draw_rect(Rect2(e.x - 62, e.y - 60, 124, 7), Color("#ff5a3c"))
-			draw_rect(Rect2(e.x - 10, e.y - 84, 20, 26), Color("#22262b"))
-			var dr: float = (3.8 - e.t) * 28 + 20 if e.open else 10.0
+			if not sprite("boss", at + Vector2(0, 4), 144, true, 0, tint):
+				draw_rect(Rect2(e.x - 62, e.y - 60, 124, 52), white if fl else Color("#39466b"))
+				draw_rect(Rect2(e.x - 66, e.y - 12, 132, 12), Color("#111111"))
+				draw_rect(Rect2(e.x - 62, e.y - 60, 124, 7), Color("#ed629f"))
+				draw_rect(Rect2(e.x - 10, e.y - 84, 20, 26), Color("#191b32"))
+			var dr := 10.0
+			if e.open:
+				dr = 30.0
+			elif e.st == "drill":
+				dr = 10.0 + (Data.BOSS_DRILL - e.t) / Data.BOSS_DRILL * 20 + 3 * sin(now * 60)
 			draw_colored_polygon(PackedVector2Array([Vector2(e.x - 14, e.y), Vector2(e.x, e.y + dr), Vector2(e.x + 14, e.y)]), Color("#999999"))
 			if e.open:
-				draw_circle(Vector2(e.x, e.y - 6), 14, Color(1, 0.24, 0.16, 0.6 + 0.4 * sin(now * 1000 / 80.0)))
-				if not w.air:
-					text(e.x, e.y + dr + 24, "ЯДРО — бей снизу ↑", 12, white, false)
+				draw_circle(Vector2(e.x, e.y - 6), 14, Color(0.93, 0.38, 0.62, 0.6 + 0.4 * sin(now * 1000 / 80.0)))
+				# метка точного удара: ширина равна ядру
+				var pt := now * 1000 / 150.0
+				var col := Color(0.65, 0.93, 0.57, 0.65 + 0.35 * sin(pt))
+				for sx in [-Data.BOSS_CORE, Data.BOSS_CORE]:
+					draw_dashed_line(Vector2(e.x + sx, e.y + 6), Vector2(e.x + sx, e.y + 100), col, 3, 6)
+				draw_arc(Vector2(e.x, e.y + 80), 14 + 3 * sin(pt), 0, TAU, 24, col, 3)
+				text(e.x, e.y + 122, "бей снизу ↑", 14, white, false)
+			elif e.st == "drill":
+				draw_arc(Vector2(e.x, e.y + 30), 44, 0, PI, 24, Color(0.93, 0.38, 0.62, 0.7), 3)
+				text(e.x, e.y + 98, "бурит — опасно", 12, Color("#ed629f"), false)
 		_:
-			draw_circle(Vector2(e.x, e.y), 9, white if fl else Color("#ff5a3c"))
-			draw_line(Vector2(e.x - 16, e.y - 8), Vector2(e.x + 16, e.y - 8), Color("#2b2f35"), 3)
+			if not sprite("drone", at, 38, false, 0, tint, side):
+				draw_circle(Vector2(e.x, e.y), 9, white if fl else Color("#ed629f"))
+				draw_line(Vector2(e.x - 16, e.y - 8), Vector2(e.x + 16, e.y - 8), Color("#2b3152"), 3)
 
 func dashed_arc(c: Vector2, r: float, col: Color) -> void:
 	var n := 40
@@ -1250,8 +1572,11 @@ func dashed_arc(c: Vector2, r: float, col: Color) -> void:
 		draw_arc(c, r, PI * i / n, PI * (i + 1) / n, 3, col, 2)
 
 func draw_head(w: Dictionary, base_xf: Transform2D) -> void:
+	# перегрев виден по цвету головы, как и раньше
+	if worm_part("head_" + head_kind, Vector2(w.x, w.y) + Vector2(cos(w.a), sin(w.a)) * 5, 58, w.a, Color(1.0, 0.62, 0.78) if w.oh else Color.WHITE):
+		return
 	draw_set_transform_matrix(base_xf * Transform2D(w.a, Vector2(w.x, w.y)))
-	draw_circle(Vector2.ZERO, 19, Color("#14100d"))
+	draw_circle(Vector2.ZERO, 19, Color("#191b32"))
 	var hc := Color("#2fa897")
 	if w.oh:
 		hc = Color("#e0e0e0")
@@ -1274,26 +1599,37 @@ func draw_head(w: Dictionary, base_xf: Transform2D) -> void:
 			var pts := PackedVector2Array([Vector2(14, 0), Vector2(14 + cos(a) * 4 + 8, sin(a) * 12), Vector2(24, 0)])
 			if absf(sin(a) * 12) > 0.5:
 				draw_colored_polygon(pts, tc)
-	draw_circle(Vector2(4, -7), 3, Color("#ff5a3c"))
-	draw_circle(Vector2(4, 7), 3, Color("#ff5a3c"))
+	draw_circle(Vector2(4, -7), 3, Color("#ed629f"))
+	draw_circle(Vector2(4, 7), 3, Color("#ed629f"))
 
-func draw_seg(x: float, y: float, s: Dictionary, tri: bool, alpha := 1.0) -> void:
+func seg_letter(s: Dictionary) -> String:
+	return Data.MODS[s.t].l + ("+" if s.pw > 1.0 else "")
+
+func draw_seg(x: float, y: float, s: Dictionary, tri: bool, alpha := 1.0, ang := 0.0) -> void:
 	var m: Dictionary = Data.MODS[s.t]
 	var p := Vector2(x, y)
 	if tri:
-		draw_circle(p, 17, Color(1, 0.79, 0.29, alpha))
-	draw_circle(p, 15, Color(0.08, 0.06, 0.05, alpha))
+		draw_circle(p, 17 if Art.tex("seg_" + s.t) == null else 21, Color(0.65, 0.93, 0.57, alpha))
+	if worm_part("seg_" + s.t, p, 42, ang, Color(1, 1, 1, alpha), 22.0):
+		if s.pw > 1.0:
+			draw_arc(p, 21, 0, TAU, 24, Color(1, 1, 1, alpha), 2)
+		if s.hp < s.max:
+			hp_bar(x, y - 30, 22, s.hp / s.max)
+		return
+	draw_circle(p, 15, Color(0.1, 0.105, 0.2, alpha))
 	var c: Color = m.c
 	c.a = alpha
 	draw_circle(p, 12, c)
 	draw_circle(p + Vector2(2, 3), 7, Color(0, 0, 0, 0.53 * alpha))
-	text(x, y + 4, m.l, 11, Color(0.07, 0.07, 0.07, alpha), true)
+	if s.pw > 1.0:
+		draw_arc(p, 14, 0, TAU, 24, Color(1, 1, 1, alpha), 2)
+	text(x, y + 4, seg_letter(s), 11, Color(0.07, 0.07, 0.07, alpha), true)
 	if s.hp < s.max:
 		hp_bar(x, y - 19, 22, s.hp / s.max)
 
 func hp_bar(x: float, y: float, wd: float, k: float) -> void:
 	draw_rect(Rect2(x - wd / 2, y, wd, 4), Color(0, 0, 0, 0.67))
-	draw_rect(Rect2(x - wd / 2, y, wd * maxf(0, k), 4), Color("#7ee07e") if k > 0.4 else Color("#ff5a3c"))
+	draw_rect(Rect2(x - wd / 2, y, wd * maxf(0, k), 4), Color("#7ee07e") if k > 0.4 else Color("#ed629f"))
 
 
 # ---------- забег, линька, конец ----------
@@ -1301,9 +1637,11 @@ func begin() -> void:
 	if not has_head(head_kind):
 		head_kind = "drill"
 	layer = 1
+	paused = false
 	route = "ore"
 	run_tokens = 0
-	tut_moved = 0.0
+	run_time = 0.0
+	hurt_by = ""
 	stats = {"eaten": 0, "bases": 0}
 	worm = new_worm()
 	start_layer()
@@ -1317,15 +1655,18 @@ func open_molt() -> void:
 	var keys: Array = Data.MODS.keys().filter(func(k): return has_mod(k))
 	keys.shuffle()
 	var opts := keys.slice(0, mini(3, keys.size()))
+	if tutor.molt:
+		opts = ["gen", "rocket", "armor"]  # на первой линьке связка с пушками видна сразу
 	worm.hp = minf(worm.max, worm.hp + 30)
 	for s in worm.segs:
 		s.hp = s.max
 	worm.heat = 0.0
 	worm.oh = false
-	var next_boss := (layer + 1) % 3 == 0
+	welds_left = Data.WELDS_PER_MOLT
+	var next_boss := layer + 1 >= Data.RUN_LAYERS
 	var rs: Array = []
 	if next_boss:
-		rs = [["boss", "К боссу", "Слой с бур-комбайном. Бей ядро снизу, когда он бурит."]]
+		rs = [["boss", "К боссу", "Финал забега. Когда бур застрянет, бей в открытое днище снизу."]]
 	else:
 		var rk: Array = Data.ROUTES.keys()
 		rk.shuffle()
@@ -1340,45 +1681,108 @@ func choose_route(r: String) -> void:
 	ui.hide_overlays()
 	running = true
 
+func victory() -> void:
+	running = false
+	ui.update_hud(worm, tri_cache)
+	snd.play("win")
+	ui.show_over(true, run_result(true))
+
 func game_over() -> void:
-	if not running:
+	if not running or won:
 		return
 	running = false
-	ui.show_over("Червь уничтожен", "Голова: %s. Слой %d. Баз разрушено: %d. Проглочено врагов: %d. Жетонов за забег: %d (всего %d)." % [
-		Data.HEADS[head_kind].n, layer, stats.bases, stats.eaten, run_tokens, int(meta.tokens)])
+	snd.play("lose")
+	ui.show_over(false, run_result(false))
 
-func synergy_text() -> String:
-	var tri := runs()
-	var syn: Array = []
-	var segs: Array = worm.segs
+## Итоги забега и рекорды: "new" перечисляет побитые.
+func run_result(win: bool) -> Dictionary:
+	var best: Dictionary = meta.get("best", {})
+	var fresh: Array = []
+	var done := {"layer": layer if win else layer - 1, "bases": stats.bases, "eaten": stats.eaten}
+	for k in done:
+		if done[k] > int(best.get(k, 0)):
+			best[k] = done[k]
+			fresh.append(k)
+	if win and (not best.has("boss") or boss_time < best.boss):
+		best["boss"] = snappedf(boss_time, 0.1)
+		fresh.append("boss")
+	meta["best"] = best
+	save_meta()
+	return {"new": fresh, "best": best, "time": run_time, "by": hurt_by}
+
+## Связки тела по порядку модулей: [[текст, вес], ...]. Вес нужен, чтобы подсказать лучшее место.
+func links_of(segs: Array) -> Array:
+	var res: Array = []
+	var tri := runs_of(segs)
 	for i in segs.size():
 		var s: Dictionary = segs[i]
-		var n: Array = []
-		for q in [seg_at(i - 1), seg_at(i + 1)]:
-			if q:
-				n.append(q.t)
-		var has_weap := n.any(func(t): return Data.WEAP.has(t))
-		if s.t == "gen" and has_weap:
-			syn.append("генератор разгоняет оружие")
-		if s.t == "magnet" and n.has("armor"):
-			syn.append("магнит чинит броню")
-		if s.t == "armor" and n.size() > 0:
-			syn.append("броня прикрывает соседей")
-		if s.t == "cooler" and has_weap:
-			syn.append("охладитель снижает нагрев оружия")
-		if s.t == "shield":
-			syn.append("щит накрывает соседей")
-		if tri[i]:
+		var me: String = Data.MODS[s.t].n
+		for j in [i - 1, i + 1]:
+			if j < 0 or j >= segs.size():
+				continue
+			var o: String = segs[j].t
+			var pair := "%s + %s: " % [me, Data.MODS[o].n]
+			if s.t == "gen" and Data.WEAP.has(o):
+				res.append([pair + "стреляет на %d%% чаще" % roundi(60 * s.pw), 3.0])
+			elif s.t == "cooler" and Data.WEAP.has(o):
+				res.append([pair + "греет вдвое меньше", 2.0])
+			elif s.t == "magnet" and o == "armor":
+				res.append([pair + "чинит её в бою", 2.0])
+			elif s.t == "armor" and o != "armor":
+				res.append([pair + "−%d%% урона соседу" % roundi(30 * s.pw), 1.0])
+			elif s.t == "shield":
+				res.append([pair + "закрыт куполом", 1.0])
+		# тройка считается один раз, по её первому сегменту
+		if tri[i] and (i == 0 or segs[i - 1].t != s.t):
+			var what := "звено из трёх без особого бонуса"
 			if Data.WEAP.has(s.t):
-				syn.append(Data.TRIPLE.weapon)
+				what = Data.TRIPLE.weapon
 			elif Data.TRIPLE.has(s.t):
-				syn.append(Data.TRIPLE[s.t])
+				what = Data.TRIPLE[s.t]
 			else:
-				syn.append("тройка " + String(Data.MODS[s.t].n).to_lower())
+				continue
+			res.append(["Тройка «%s»: %s" % [me, what], 4.0])
+	return res
+
+## Что изменится, если тело станет таким: {"plus": [...], "minus": [...], "gain": число}.
+func links_change(after: Array) -> Dictionary:
+	var a: Array = links_of(worm.segs)
+	var b: Array = links_of(after)
+	var gain := 0.0
+	for x in b:
+		gain += x[1]
+	for x in a:
+		gain -= x[1]
+	var minus: Array = a.map(func(x): return x[0])
+	var plus: Array = []
+	for x in b:
+		if minus.has(x[0]):
+			minus.erase(x[0])
+		else:
+			plus.append(x[0])
+	return {"plus": uniq_of(plus), "minus": uniq_of(minus), "gain": gain}
+
+func uniq_of(list: Array) -> Array:
+	var res: Array = []
+	for x in list:
+		if not res.has(x):
+			res.append(x)
+	return res
+
+## Тело с новым модулем: at = -1 — в хвост, иначе вместо сегмента.
+func body_with(t: String, at: int) -> Array:
+	var segs: Array = worm.segs.duplicate()
+	if at < 0:
+		segs.append(mk_seg(t))
+	else:
+		segs[at] = mk_seg(t)
+	return segs
+
+func synergy_text() -> String:
 	var uniq: Array = []
-	for x in syn:
-		if not uniq.has(x):
-			uniq.append(x)
+	for x in links_of(worm.segs):
+		if not uniq.has(x[0]):
+			uniq.append(x[0])
 	if uniq.is_empty():
-		return "Пока нет связок между соседними сегментами."
-	return "Работают связки: " + ", ".join(PackedStringArray(uniq)) + "."
+		return "Связок пока нет: они появляются между соседними модулями."
+	return "Работает сейчас: " + "; ".join(PackedStringArray(uniq)) + "."

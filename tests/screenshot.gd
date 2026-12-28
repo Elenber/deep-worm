@@ -20,7 +20,7 @@ func _process(_dt: float) -> bool:
 	frame += 1
 	if frame == 10:
 		shot("1_menu")
-		game.meta.tut = 0
+		game.meta.tut = 1
 		game.begin()
 	if frame > 10:
 		var t := frame * 0.03
@@ -45,5 +45,30 @@ func _process(_dt: float) -> bool:
 		game.choose_route("boss")
 	if frame == 330:
 		shot("5_boss")
+	if frame > 330 and frame < 400:
+		for e in game.enemies:
+			if e.k == "boss":
+				# стоим сбоку под землёй и ждём, пока бур застрянет
+				game.worm.x = e.x + 200
+				game.worm.y = e.y + 150
+				if frame == 350:
+					e.st = "move"
+					e.open = false
+					e.t = 0.0
+				if frame == 372:
+					e.t = minf(e.t, 0.7)
+					shot("6_boss_drill")
+				if frame == 373 and e.st == "drill":
+					e.t = 0.0
+	if frame == 398:
+		shot("7_boss_open")
+		for e in game.enemies:
+			if e.k == "boss":
+				game.dmg_enemy(e, 99999, "core")
+		for k in 120:
+			if game.running:
+				game.update(1.0 / 60.0)
+	if frame == 410:
+		shot("8_victory")
 		quit()
 	return false

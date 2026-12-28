@@ -1,16 +1,18 @@
 extends CanvasLayer
 ## HUD, меню, линька и экран поражения. Всё собирается кодом.
 
-const BG := Color("#120d0a")
-const INK := Color("#f3e6d2")
-const DIM := Color("#a8957c")
-const ACC := Color("#3fd6c0")
-const RED := Color("#ff5a3c")
-const GOLD := Color("#ffc94a")
-const PANEL := Color("#1e1612")
-const PANEL_EDGE := Color("#2d221b")
+const BG := Color("#191b32")
+const INK := Color("#f1f0e8")
+const DIM := Color("#a7aecf")
+const ACC := Color("#a6ed91")
+const RED := Color("#ed629f")
+const GOLD := Color("#a6ed91")
+const PANEL := Color("#20233f")
+const PANEL_EDGE := Color("#39466b")
 
 var game
+const Art := preload("res://scripts/art.gd")
+
 var font_title: Font = preload("res://assets/fonts/RussoOne-Regular.ttf")
 
 var lbl_layer: Label
@@ -23,7 +25,23 @@ var seg_strip: Control
 var msg: Label
 var msg_t := 0.0
 var tip_panel: PanelContainer
-var tip: Label
+var card_title: Label
+var card_text: Label
+var card_icon: Control
+var card_dots: Control
+var card_kind := ""
+var card_n := 0
+var card_of := 0
+var hl: Panel            # рамка вокруг полосы, о которой идёт речь
+var hl_bar := ""
+var about: Array = []    # правила в меню: новичку их покажет обучение
+var heads_head: Label
+var teach_btn: Button
+var opt_btn: Button
+var skip_btn: Button
+var guide_box: PanelContainer
+var guide_lbl: Label
+var heads_of: Array = [] # заголовки трёх шагов линьки
 var bossbar: VBoxContainer
 var boss_fill: ColorRect
 var boss_lbl: Label
@@ -31,14 +49,35 @@ var boss_lbl: Label
 var ov_start: Control
 var ov_molt: Control
 var ov_over: Control
+var ov_pause: Control
+var ov_mods: Control
+var mods_btn: Button
+var start_btn: Button
+var again_btn: Button
+var resume_btn: Button
+var molt_warn: Label
+var skip_ok := false    # игрок уже предупреждён, что уходит без модуля
+var val_hp: Label
+var val_ore: Label
+var val_heat: Label
 var heads_box: GridContainer
 var unlocks_box: GridContainer
 var picks_box: GridContainer
 var body_box: HFlowContainer
 var synergy_lbl: Label
+var weld_lbl: Label
 var routes_box: GridContainer
 var over_title: Label
 var over_text: Label
+var over_goal: Label
+var over_track: HBoxContainer
+var over_tiles: HBoxContainer
+var ov_set: Control
+var set_box: VBoxContainer
+var set_back: Button
+var set_from: Control
+var note_lbl: Label
+var note_t := 0.0
 
 var strip_segs: Array = []
 var strip_tri: Array = []
@@ -66,11 +105,19 @@ func setup(g) -> void:
 	var title := label("Глубинный змей", 20, ACC, true)
 	hb.add_child(title)
 	lbl_layer = stat(hb, "Слой")
-	bar_hp = stat_bar(hb, "Голова", RED)
+	bar_hp = stat_bar(hb, "Голова", INK)
 	bar_ore = stat_bar(hb, "Руда", GOLD)
-	bar_heat = stat_bar(hb, "Жар", Color("#ff8a3c"))
+	bar_heat = stat_bar(hb, "Жар", Color("#ed629f"))
 	lbl_targets = stat(hb, "Цели")
 	lbl_tokens = stat(hb, "Жетоны ядра")
+	val_hp = bar_value(bar_hp)
+	val_ore = bar_value(bar_ore)
+	val_heat = bar_value(bar_heat)
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_child(gap)
+	hb.add_child(label("Esc — пауза", 13, DIM))
 
 	# ---- нижняя полоса сегментов ----
 	var bottom := PanelContainer.new()
@@ -86,31 +133,69 @@ func setup(g) -> void:
 	bottom.add_child(seg_strip)
 
 	# ---- сообщение, подсказка, босс ----
-	msg = label("", 28, GOLD, true)
+	msg = label("", 22, GOLD, true)
 	msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	msg.add_theme_color_override("font_shadow_color", Color.BLACK)
-	msg.add_theme_constant_override("shadow_offset_y", 3)
-	msg.add_theme_constant_override("shadow_offset_x", 0)
+	msg.add_theme_color_override("font_outline_color", BG)
+	msg.add_theme_constant_override("outline_size", 10)
 	msg.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	msg.anchor_top = 0.16
-	msg.anchor_bottom = 0.16
+	msg.anchor_top = 0.09
+	msg.anchor_bottom = 0.09
 	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	msg.modulate.a = 0
 	root.add_child(msg)
 
+	# мелкие события — строкой над полосой сегментов, а не по центру боя
+	note_lbl = label("", 15, ACC, true)
+	note_lbl.add_theme_color_override("font_outline_color", BG)
+	note_lbl.add_theme_constant_override("outline_size", 8)
+	note_lbl.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	note_lbl.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	note_lbl.offset_left = 14
+	note_lbl.offset_top = -62
+	note_lbl.offset_bottom = -62
+	note_lbl.modulate.a = 0
+	root.add_child(note_lbl)
+
 	tip_panel = PanelContainer.new()
-	tip_panel.add_theme_stylebox_override("panel", box(Color(0, 0, 0, 0.7), Color(1, 1, 1, 0.19), 10, [1, 1, 1, 1], 8, 14))
-	tip_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	tip_panel.add_theme_stylebox_override("panel", box(Color(0.1, 0.105, 0.2, 0.92), ACC, 10, [1, 1, 1, 1], 8, 14))
+	# внизу, чтобы не спорить с сообщениями и не закрывать цель на поверхности
+	tip_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	tip_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	tip_panel.offset_top = 56
+	tip_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	tip_panel.offset_top = -62
+	tip_panel.offset_bottom = -62
 	tip_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tip_panel.visible = false
 	root.add_child(tip_panel)
-	tip = label("", 14, INK)
-	tip.custom_minimum_size.x = 640
-	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tip_panel.add_child(tip)
+	var ch := HBoxContainer.new()
+	ch.add_theme_constant_override("separation", 16)
+	ch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tip_panel.add_child(ch)
+	card_icon = Control.new()
+	card_icon.custom_minimum_size = Vector2(52, 58)
+	card_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card_icon.draw.connect(_draw_card_icon)
+	ch.add_child(card_icon)
+	var cv := VBoxContainer.new()
+	cv.add_theme_constant_override("separation", 3)
+	cv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ch.add_child(cv)
+	card_title = label("", 18, ACC, true)
+	cv.add_child(card_title)
+	card_text = label("", 15, INK, false, true)
+	card_text.custom_minimum_size.x = 540
+	cv.add_child(card_text)
+	card_dots = Control.new()
+	card_dots.custom_minimum_size = Vector2(0, 12)
+	card_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card_dots.draw.connect(_draw_card_dots)
+	cv.add_child(card_dots)
+
+	hl = Panel.new()
+	hl.add_theme_stylebox_override("panel", box(Color(0, 0, 0, 0), ACC, 6, [3, 3, 3, 3], 0, 0))
+	hl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hl.visible = false
+	root.add_child(hl)
 
 	bossbar = VBoxContainer.new()
 	bossbar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
@@ -135,33 +220,78 @@ func setup(g) -> void:
 	ov_start = sc[0]
 	var v: VBoxContainer = sc[1]
 	v.add_child(label("Глубинный змей", 28, ACC, true))
-	v.add_child(para("[color=#ffc94a]Мышь[/color] — куда плывёт голова. [color=#ffc94a]ЛКМ или Shift[/color] — рывок. Под землёй ты неуязвим для пуль и остываешь, на поверхности турели стреляют, но червь нагревается. Перегрелся — оружие и рывок молчат, пока не остынешь."))
-	v.add_child(para("[color=#ffc94a]Базы[/color] рушатся от удара снизу: вынырни прямо под меткой. [color=#ffc94a]Руда[/color] отращивает сегменты. Три одинаковых модуля подряд дают бонус."))
-	var go := main_button("Начать забег")
-	go.pressed.connect(func(): game.begin())
-	v.add_child(go)
-	v.add_child(label("Голова", 16, INK, true))
+	about.append(para("[color=#ed629f]Цель:[/color] пройди два слоя и уничтожь [color=#ed629f]Бур-комбайн[/color] на третьем. Его днище открывается, когда бур застревает, — бей точно снизу."))
+	about.append(para("[color=#a6ed91]Мышь[/color] — куда плыть, [color=#a6ed91]ЛКМ или Shift[/color] — рывок, [color=#a6ed91]Esc[/color] — пауза."))
+	about.append(para("[color=#a6ed91]Под землёй[/color] остываешь и неуязвим для пуль. [color=#a6ed91]На поверхности[/color] турели стреляют, но червь греется. [color=#a6ed91]Базы[/color] бей снизу, под меткой."))
+	for p in about:
+		v.add_child(p)
+	about.append(null)
+	about[3] = para("Ты — древний механический червь. Люди построили над тобой базы и бурят всё глубже. Поднимись и уничтожь их [color=#ed629f]Бур-комбайн[/color].")
+	v.add_child(about[3])
+	heads_head = label("Голова", 16, INK, true)
+	v.add_child(heads_head)
 	heads_box = picks_grid()
 	v.add_child(heads_box)
-	v.add_child(label("Модули в пуле", 16, INK, true))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	v.add_child(row)
+	start_btn = main_button("Начать забег")
+	start_btn.pressed.connect(func(): game.begin())
+	row.add_child(start_btn)
+	mods_btn = side_button("Модули")
+	mods_btn.pressed.connect(show_mods)
+	row.add_child(mods_btn)
+	teach_btn = side_button("Обучение")
+	teach_btn.pressed.connect(func():
+		if game.meta.tut:
+			game.teach()
+		else:
+			game.skip_tutorial())
+	row.add_child(teach_btn)
+	opt_btn = side_button("Настройки")
+	opt_btn.pressed.connect(open_settings)
+	row.add_child(opt_btn)
+
+	var su := overlay(root)
+	ov_mods = su[0]
+	v = su[1]
+	v.add_child(label("Модули", 28, ACC, true))
+	v.add_child(label("Открытые модули попадаются на линьке. Жетоны ядра даются за зачищенные слои, элиту и босса, открытое сохраняется.", 14, DIM, false, true))
 	unlocks_box = picks_grid()
 	v.add_child(unlocks_box)
-	v.add_child(label("Жетоны ядра даются за зачищенные слои, элиту и босса. Открытое сохраняется на этом компьютере.", 13, DIM, false, true))
+	var back := main_button("Назад")
+	back.pressed.connect(show_menu)
+	v.add_child(back)
 
 	var sm := overlay(root)
 	ov_molt = sm[0]
 	v = sm[1]
 	v.add_child(label("Линька", 28, ACC, true))
-	v.add_child(label("Выбери модуль, затем кликни по сегменту, чтобы установить его (или по «+», чтобы нарастить тело). Два клика по сегментам меняют их местами.", 15, INK, false, true))
+	guide_box = PanelContainer.new()
+	guide_box.add_theme_stylebox_override("panel", box(Color("#2b3152"), ACC, 10, [2, 2, 2, 2], 8, 14))
+	guide_lbl = label("", 15, INK, false, true)
+	guide_box.add_child(guide_lbl)
+	v.add_child(guide_box)
+	heads_of = [label("1. Выбери модуль", 16, INK, true), label("2. Поставь его в тело", 16, INK, true), label("3. Куда дальше", 16, INK, true)]
+	v.add_child(heads_of[0])
 	picks_box = picks_grid()
 	v.add_child(picks_box)
+	v.add_child(heads_of[1])
+	v.add_child(label("«+» наращивает тело, клик по сегменту заменяет его. Без выбранного модуля два клика меняют сегменты местами.", 13, DIM, false, true))
 	body_box = HFlowContainer.new()
 	body_box.add_theme_constant_override("h_separation", 6)
 	body_box.add_theme_constant_override("v_separation", 6)
 	v.add_child(body_box)
+	weld_lbl = label("", 13, GOLD, false, true)
+	v.add_child(weld_lbl)
 	synergy_lbl = label("", 13, DIM, false, true)
+	# место под подсказку занято заранее, чтобы окно не прыгало под курсором
+	synergy_lbl.custom_minimum_size.y = 54
 	v.add_child(synergy_lbl)
-	v.add_child(label("Куда дальше", 16, INK, true))
+	v.add_child(heads_of[2])
+	molt_warn = label("", 14, RED, false, true)
+	molt_warn.visible = false
+	v.add_child(molt_warn)
 	routes_box = picks_grid()
 	v.add_child(routes_box)
 
@@ -170,11 +300,57 @@ func setup(g) -> void:
 	v = so[1]
 	over_title = label("Червь уничтожен", 28, ACC, true)
 	v.add_child(over_title)
+	over_track = HBoxContainer.new()
+	over_track.add_theme_constant_override("separation", 8)
+	v.add_child(over_track)
+	over_tiles = HBoxContainer.new()
+	over_tiles.add_theme_constant_override("separation", 8)
+	v.add_child(over_tiles)
 	over_text = label("", 15, INK, false, true)
 	v.add_child(over_text)
-	var again := main_button("В меню")
-	again.pressed.connect(func(): show_menu())
-	v.add_child(again)
+	over_goal = label("", 14, ACC, false, true)
+	v.add_child(over_goal)
+	row = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	v.add_child(row)
+	again_btn = main_button("Ещё забег")
+	again_btn.pressed.connect(func(): game.begin())
+	row.add_child(again_btn)
+	var home := side_button("В меню")
+	home.pressed.connect(show_menu)
+	row.add_child(home)
+
+	var sp := overlay(root, 420)
+	ov_pause = sp[0]
+	v = sp[1]
+	v.add_child(label("Пауза", 28, ACC, true))
+	resume_btn = main_button("Продолжить")
+	resume_btn.pressed.connect(func(): game.set_paused(false))
+	v.add_child(resume_btn)
+	var opt2 := side_button("Настройки")
+	opt2.pressed.connect(open_settings)
+	v.add_child(opt2)
+	skip_btn = side_button("Пропустить обучение")
+	skip_btn.pressed.connect(func(): game.skip_tutorial())
+	v.add_child(skip_btn)
+	var anew := side_button("Начать забег заново")
+	anew.pressed.connect(func(): game.begin())
+	v.add_child(anew)
+	var quit_run := side_button("Выйти в меню")
+	quit_run.pressed.connect(func(): game.leave_run())
+	v.add_child(quit_run)
+	v.add_child(label("Жетоны за зачищенные слои уже сохранены. Сам забег при выходе не сохраняется. F11 — полный экран.", 13, DIM, false, true))
+
+	var se := overlay(root, 620)
+	ov_set = se[0]
+	v = se[1]
+	v.add_child(label("Настройки", 28, ACC, true))
+	set_box = VBoxContainer.new()
+	set_box.add_theme_constant_override("separation", 8)
+	v.add_child(set_box)
+	set_back = main_button("Готово")
+	set_back.pressed.connect(close_settings)
+	v.add_child(set_back)
 
 	set_tokens(int(game.meta.tokens))
 	set_layer_text("1")
@@ -182,6 +358,18 @@ func setup(g) -> void:
 
 
 func _process(delta: float) -> void:
+	if tip_panel.visible:
+		card_icon.queue_redraw()
+		card_dots.queue_redraw()
+	hl.visible = hl_bar != "" and game.running
+	if hl.visible:
+		var bar: Control = {"ore": bar_ore, "heat": bar_heat, "hp": bar_hp}[hl_bar]
+		var r: Rect2 = bar.get_parent().get_global_rect().grow(5 + 2 * sin(game.now * 6))
+		hl.position = r.position
+		hl.size = r.size
+	if note_t > 0:
+		note_t -= delta
+		note_lbl.modulate.a = clampf(note_t * 3, 0, 1)
 	if msg_t > 0:
 		msg_t -= delta
 		if msg_t <= 0:
@@ -189,16 +377,67 @@ func _process(delta: float) -> void:
 
 
 # ---------- вызовы из игры ----------
-func flash(t: String) -> void:
+func flash(t: String, sec := 2.0) -> void:
 	msg.text = t
 	msg.modulate.a = 1.0
-	msg_t = 2.0
+	msg_t = sec
 
-func set_tip(t: String) -> void:
-	tip_panel.visible = t != ""
-	if tip.text != t:
-		tip.text = t
-		tip_panel.reset_size()
+func note(t: String, col := ACC) -> void:
+	note_lbl.text = t
+	note_lbl.add_theme_color_override("font_color", col)
+	note_t = 2.2
+
+## Карточка урока внизу экрана. icon: move, hold — мышь; ok — галочка; warn — опасность.
+func show_card(title: String, t: String, icon: String, n := 0, of := 0, bar := "") -> void:
+	card_title.text = title
+	card_title.add_theme_color_override("font_color", RED if icon == "warn" else ACC)
+	card_text.text = t
+	card_kind = icon
+	card_n = n
+	card_of = of
+	card_dots.visible = of > 0
+	hl_bar = bar
+	var low := -112.0 if bossbar.visible else -62.0
+	tip_panel.offset_top = low
+	tip_panel.offset_bottom = low
+	tip_panel.visible = true
+	tip_panel.reset_size()
+
+func hide_card() -> void:
+	tip_panel.visible = false
+	hl_bar = ""
+
+func _draw_card_icon() -> void:
+	var c := Vector2(26, 29)
+	var beat := 0.5 + 0.5 * sin(game.now * 5)
+	if card_kind == "ok":
+		card_icon.draw_circle(c, 22, ACC)
+		card_icon.draw_polyline(PackedVector2Array([c + Vector2(-10, 0), c + Vector2(-3, 8), c + Vector2(11, -8)]), BG, 5)
+		return
+	if card_kind == "warn":
+		card_icon.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -22), c + Vector2(24, 18), c + Vector2(-24, 18)]), RED)
+		card_icon.draw_rect(Rect2(c.x - 2.5, c.y - 9, 5, 14), BG)
+		card_icon.draw_rect(Rect2(c.x - 2.5, c.y + 8, 5, 5), BG)
+		return
+	# мышь: у «move» покачивается, у «hold» светится левая кнопка
+	if card_kind == "move":
+		c.x += 9 * sin(game.now * 3)
+	var r := Rect2(c.x - 15, c.y - 23, 30, 46)
+	card_icon.draw_style_box(box(Color("#2b3152"), INK, 15, [2, 2, 2, 2], 0, 0), r)
+	if card_kind == "hold":
+		var b := box(Color(ACC, 0.45 + 0.55 * beat), ACC, 0, [0, 0, 0, 0], 0, 0)
+		b.corner_radius_top_left = 13
+		card_icon.draw_style_box(b, Rect2(r.position + Vector2(2, 2), Vector2(12, 17)))
+	card_icon.draw_line(Vector2(c.x, r.position.y + 2), Vector2(c.x, r.position.y + 19), INK, 2)
+	card_icon.draw_line(Vector2(r.position.x + 1, r.position.y + 19), Vector2(r.end.x - 1, r.position.y + 19), INK, 2)
+
+func _draw_card_dots() -> void:
+	for i in card_of:
+		var x := 5.0 + i * 16
+		var ready: bool = i < card_n - 1 or (i == card_n - 1 and card_kind == "ok")
+		card_dots.draw_circle(Vector2(x, 7), 4.5, ACC if ready else PANEL_EDGE)
+		if i == card_n - 1:
+			card_dots.draw_arc(Vector2(x, 7), 5.5, 0, TAU, 20, ACC, 1.5)
 
 func set_layer_text(t: String) -> void:
 	lbl_layer.text = t
@@ -220,40 +459,220 @@ func update_hud(w: Dictionary, tri: Array) -> void:
 	bar_hp.size.x = 100 * maxf(0, w.hp / w.max)
 	bar_ore.size.x = 100 * minf(1, w.ore / w.need)
 	bar_heat.size.x = w.heat
-	bar_heat.color = Color.WHITE if w.oh else Color("#ff8a3c")
+	val_hp.text = str(ceili(maxf(0, w.hp)))
+	val_ore.text = "%d / %d" % [int(w.ore), int(w.need)]
+	val_heat.text = "ПЕРЕГРЕВ" if w.oh else "%d%%" % int(w.heat)
+	# ниже трети здоровье краснеет, жар мигает заранее, пока ещё можно нырнуть
+	bar_hp.color = RED if w.hp < w.max * 0.3 else Color("#8f97c4")
+	var hot: bool = w.oh or (w.heat > 70 and int(game.now * 6) % 2 == 0)
+	bar_heat.color = Color("#ffb3d0") if hot else RED
 	strip_segs = w.segs
 	strip_tri = tri
 	seg_strip.queue_redraw()
 
 func hide_overlays() -> void:
-	for o in [ov_start, ov_molt, ov_over]:
+	for o in [ov_start, ov_molt, ov_over, ov_pause, ov_mods, ov_set]:
 		o.visible = false
 
 func show_menu() -> void:
 	hide_overlays()
+	menu_art()
 	render_menu()
+	bossbar.visible = false
+	hide_card()
 	ov_start.visible = true
+	start_btn.grab_focus()
 
-func show_over(title: String, t: String) -> void:
-	over_title.text = title
-	over_text.text = t
+func show_mods() -> void:
+	ov_start.visible = false
+	ov_mods.visible = true
+
+func show_pause(on: bool) -> void:
+	ov_pause.visible = on
+	skip_btn.visible = game.tutor.on
+	if on:
+		resume_btn.grab_focus()
+
+func menu_art() -> void:
+	if ov_start.has_node("Art") or Art.tex("menu") == null:
+		return
+	var pic := TextureRect.new()
+	pic.name = "Art"
+	pic.texture = Art.tex("menu")
+	pic.set_anchors_preset(Control.PRESET_FULL_RECT)
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ov_start.add_child(pic)
+	ov_start.move_child(pic, 0)
+
+const ADVICE := {
+	"огонь врагов": "Пули не достают под землёй: ударил — сразу ныряй, а всплывай уже под следующей целью.",
+	"взрыв": "Мины и артиллерия бьют по месту, где ты был. После «засёк!» смени направление.",
+	"бур": "Не стой под комбайном, пока он бурит. Жди сбоку и бей, когда он застрянет.",
+	"броня": "О борт комбайна голова бьётся сама. Заходи только снизу, в открытое днище.",
+}
+
+func show_over(win: bool, r: Dictionary) -> void:
+	bossbar.visible = false
+	hide_card()
+	over_title.text = "Победа! Бур-комбайн уничтожен" if win else "Червь уничтожен"
+	over_title.add_theme_color_override("font_color", ACC if win else RED)
+
+	clear(over_track)
+	for i in range(1, Data.RUN_LAYERS + 1):
+		var name := "Комбайн" if i == Data.RUN_LAYERS else "Слой %d" % i
+		var done: bool = win or i < game.layer
+		var here: bool = not win and i == game.layer
+		var state := "пройден" if done else ("ты здесь" if here else "впереди")
+		if done and i == Data.RUN_LAYERS:
+			state = "повержен"
+		over_track.add_child(tile(name, state, ACC if done else (RED if here else DIM), "", ACC if done else (RED if here else PANEL_EDGE)))
+
+	clear(over_tiles)
+	var mins := int(r.time) / 60
+	over_tiles.add_child(tile("Баз разрушено", str(game.stats.bases), INK, record(r, "bases")))
+	over_tiles.add_child(tile("Проглочено", str(game.stats.eaten), INK, record(r, "eaten")))
+	over_tiles.add_child(tile("Время", "%d:%02d" % [mins, int(r.time) % 60], INK, "голова «%s»" % Data.HEADS[game.head_kind].n))
+	if win:
+		over_tiles.add_child(tile("Бой с комбайном", "%.1f с" % game.boss_time, INK, "точных ударов %d из %d" % [game.boss_hits, game.boss_strikes] if not r.new.has("boss") else "новый рекорд"))
+	else:
+		over_tiles.add_child(tile("Добил", {"огонь врагов": "Огонь врагов", "взрыв": "Взрыв", "бур": "Бур комбайна", "броня": "Борт комбайна"}.get(r.by, "—"), RED))
+	over_tiles.add_child(tile("Жетоны", "+%d" % game.run_tokens, ACC, "всего %d" % int(game.meta.tokens)))
+
+	over_text.text = "Попробуй пройти другой головой или собрать новую связку." if win else "Совет: " + ADVICE.get(r.by, ADVICE["огонь врагов"])
+	over_goal.text = next_goal()
 	ov_over.visible = true
+	again_btn.grab_focus()
+
+func record(r: Dictionary, k: String) -> String:
+	return "новый рекорд" if r.new.has(k) else "рекорд %d" % int(r.best.get(k, 0))
+
+## Ближайшая покупка: на что уже хватает или сколько осталось накопить.
+func next_goal() -> String:
+	var name := ""
+	var cost := 999
+	for k in Data.HEADS:
+		if not game.has_head(k) and Data.HEADS[k].cost < cost:
+			cost = Data.HEADS[k].cost
+			name = "голова «%s»" % Data.HEADS[k].n
+	for k in Data.MODS:
+		if not game.has_mod(k) and Data.MODS[k].cost < cost:
+			cost = Data.MODS[k].cost
+			name = "модуль «%s»" % Data.MODS[k].n
+	if name == "":
+		return "Все головы и модули открыты."
+	var lack: int = cost - int(game.meta.tokens)
+	return "В меню можно открыть: %s." % name if lack <= 0 else "Следующая цель: %s, не хватает жетонов: %d." % [name, lack]
+
+func tile(head: String, value: String, col: Color, sub := "", edge := PANEL_EDGE) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", box(Color("#2b3152"), edge, 10, [2, 2, 2, 2], 8, 12))
+	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
+	p.add_child(v)
+	v.add_child(label(head, 12, DIM))
+	v.add_child(label(value, 18, col, true))
+	if sub != "":
+		v.add_child(label(sub, 12, ACC if sub == "новый рекорд" else DIM))
+	return p
+
+
+# ---------- настройки ----------
+func open_settings() -> void:
+	set_from = ov_pause if ov_pause.visible else ov_start
+	set_from.visible = false
+	render_settings()
+	ov_set.visible = true
+	set_back.grab_focus()
+
+func close_settings() -> void:
+	ov_set.visible = false
+	game.save_meta()
+	set_from.visible = true
+	(resume_btn if set_from == ov_pause else start_btn).grab_focus()
+
+func render_settings() -> void:
+	clear(set_box)
+	set_box.add_child(slider("Звуки боя и меню", "sfx", true))
+	set_box.add_child(slider("Гул земли и ветер", "amb", false))
+	set_box.add_child(slider("Тряска экрана", "shake", false))
+	var pop := int(game.meta.opts.pop)
+	set_box.add_child(choice("Надписи в бою", ["Выкл", "Главное", "Весь урон"], pop, func(i):
+		game.meta.opts.pop = i
+		render_settings()))
+	set_box.add_child(label(["Без чисел и слов над полем боя.", "Удары снизу, лечение и предупреждения. Урон выстрелов видно по полоскам.",
+		"Ещё и урон выстрелов: одно растущее число на врага."][pop], 13, DIM, false, true))
+	var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	set_box.add_child(choice("Экран", ["В окне", "Полный (F11)"], int(full), func(i):
+		if i != int(DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN):
+			game.toggle_full()))
+
+func set_row(name: String) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 10)
+	var l := label(name, 15, INK)
+	l.custom_minimum_size = Vector2(170, 40)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	h.add_child(l)
+	return h
+
+func slider(name: String, key: String, sample: bool) -> HBoxContainer:
+	var h := set_row(name)
+	var s := HSlider.new()
+	s.min_value = 0
+	s.max_value = 100
+	s.step = 5
+	s.value = float(game.meta.opts[key]) * 100
+	s.custom_minimum_size = Vector2(240, 24)
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	s.add_theme_stylebox_override("slider", box(Color("#101124"), PANEL_EDGE, 5, [1, 1, 1, 1], 4, 0))
+	for k in ["grabber_area", "grabber_area_highlight"]:
+		s.add_theme_stylebox_override(k, box(ACC, ACC, 5, [0, 0, 0, 0], 4, 0))
+	h.add_child(s)
+	var val := label("%d%%" % int(s.value), 15, INK, true)
+	val.custom_minimum_size.x = 56
+	val.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(val)
+	s.value_changed.connect(func(x: float):
+		game.meta.opts[key] = x / 100.0
+		val.text = "%d%%" % int(x)
+		game.apply_opts()
+		if sample:
+			game.snd.play("install"))
+	return h
+
+func choice(name: String, names: Array, now: int, done: Callable) -> HBoxContainer:
+	var h := set_row(name)
+	for i in names.size():
+		var b := side_button(names[i])
+		b.add_theme_font_size_override("font_size", 14)
+		if i == now:
+			b.add_theme_stylebox_override("normal", box(Color("#39466b"), ACC, 10, [2, 2, 2, 2], 10, 14))
+		else:
+			b.add_theme_stylebox_override("normal", box(Color("#2b3152"), PANEL_EDGE, 10, [2, 2, 2, 2], 10, 14))
+		b.pressed.connect(func(): done.call(i))
+		h.add_child(b)
+	return h
 
 func show_molt(opts: Array, routes: Array) -> void:
 	picked = false
+	skip_ok = false
+	molt_warn.visible = false
 	pick_sel = null
 	swap_sel = null
 	clear(picks_box)
 	for k in opts:
 		var m: Dictionary = Data.MODS[k]
-		var b := pick_button(m.n, m.d, "", m.c)
+		var b := pick_button(m.n, m.d, pick_link(k), m.c, false, false, "seg_" + k)
 		b.set_meta("k", k)
 		b.pressed.connect(_on_pick.bind(b))
 		picks_box.add_child(b)
 	clear(routes_box)
 	for r in routes:
 		var b := pick_button(r[1], r[2])
-		b.pressed.connect(func(): game.choose_route(r[0]))
+		b.pressed.connect(_on_route.bind(r[0]))
 		routes_box.add_child(b)
 	render_body()
 	ov_molt.visible = true
@@ -261,27 +680,38 @@ func show_molt(opts: Array, routes: Array) -> void:
 
 # ---------- меню ----------
 func render_menu() -> void:
+	# новичку — завязка и одна кнопка: правила, головы и модули он узнает по ходу
+	var novice: bool = not game.meta.tut
+	for i in about.size():
+		about[i].visible = novice == (i == 3)
+	for c in [heads_head, heads_box, mods_btn]:
+		c.visible = not novice
+	start_btn.text = "Начать погружение" if novice else "Начать забег"
+	teach_btn.text = "Я уже умею играть" if novice else "Обучение"
 	set_tokens(int(game.meta.tokens))
 	clear(heads_box)
 	for k in Data.HEADS:
 		var h: Dictionary = Data.HEADS[k]
 		var own: bool = game.has_head(k)
-		var b := pick_button(h.n, h.d, "" if own else "Открыть за %d жет." % h.cost, INK, game.head_kind == k, not own)
+		var b := pick_button(h.n, h.d, "" if own else price(h.cost), INK, game.head_kind == k, not own, "head_" + k)
 		b.pressed.connect(func():
 			if not game.has_head(k):
 				if int(game.meta.tokens) < h.cost:
 					return
 				game.meta.tokens = int(game.meta.tokens) - h.cost
 				game.meta.heads[k] = 1
+				game.snd.play("unlock")
 				game.save_meta()
 			game.head_kind = k
 			render_menu())
 		heads_box.add_child(b)
+	var opened := Data.MODS.keys().filter(func(k): return game.has_mod(k)).size()
+	mods_btn.text = "Модули: %d из %d" % [opened, Data.MODS.size()]
 	clear(unlocks_box)
 	for k in Data.MODS:
 		var m: Dictionary = Data.MODS[k]
 		var own: bool = game.has_mod(k)
-		var b := pick_button(m.n, m.d, "" if own else "Открыть за %d жет." % m.cost, m.c, false, not own)
+		var b := pick_button(m.n, m.d, "" if own else price(m.cost), m.c, false, not own, "seg_" + k)
 		if own:
 			b.focus_mode = Control.FOCUS_NONE
 		b.pressed.connect(func():
@@ -289,12 +719,27 @@ func render_menu() -> void:
 				return
 			game.meta.tokens = int(game.meta.tokens) - m.cost
 			game.meta.mods[k] = 1
+			game.snd.play("unlock")
 			game.save_meta()
 			render_menu())
 		unlocks_box.add_child(b)
 
 
+func price(cost: int) -> String:
+	var lack: int = cost - int(game.meta.tokens)
+	return "Открыть за %d жет." % cost if lack <= 0 else "Цена %d жет., не хватает %d" % [cost, lack]
+
+
 # ---------- линька ----------
+## Модуль даётся один раз за линьку: первый клик по маршруту без него только предупреждает.
+func _on_route(r: String) -> void:
+	if not picked and not skip_ok:
+		skip_ok = true
+		molt_warn.text = "Модуль ещё не установлен. Выбери его выше или нажми маршрут ещё раз, чтобы уйти без модуля."
+		molt_warn.visible = true
+		return
+	game.choose_route(r)
+
 func _on_pick(b: Button) -> void:
 	if picked:
 		return
@@ -303,22 +748,119 @@ func _on_pick(b: Button) -> void:
 		x.add_theme_stylebox_override("normal", pick_style(x == b))
 	render_body()
 
+## Лучший прирост связок от модуля по всем местам; -1 — в хвост.
+func best_gain(k: String) -> float:
+	var best := 0.0
+	for i in range(-1, game.worm.segs.size()):
+		best = maxf(best, game.links_change(game.body_with(k, i)).gain)
+	return best
+
+func pick_link(k: String) -> String:
+	var best := best_gain(k)
+	if best <= 0:
+		return ""
+	for i in range(-1, game.worm.segs.size()):
+		var c: Dictionary = game.links_change(game.body_with(k, i))
+		if c.gain >= best and not c.plus.is_empty():
+			return c.plus[0]
+	return ""
+
+## Наведение на место в теле: что появится и что пропадёт.
+func preview(i: int) -> void:
+	var segs: Array = game.worm.segs
+	var head := ""
+	var after: Array = []
+	if pick_sel != null and not picked:
+		after = game.body_with(pick_sel, i)
+		head = "Добавить в хвост" if i < 0 else "Заменить «%s»" % Data.MODS[segs[i].t].n
+	elif swap_sel != null and i != swap_sel and not game.can_weld(swap_sel, i):
+		after = segs.duplicate()
+		after[i] = segs[swap_sel]
+		after[swap_sel] = segs[i]
+		head = "Поменять местами"
+	else:
+		return
+	var c: Dictionary = game.links_change(after)
+	var t := head + "."
+	if not c.plus.is_empty():
+		t += " Появится: " + "; ".join(PackedStringArray(c.plus)) + "."
+	if not c.minus.is_empty():
+		t += " Пропадёт: " + "; ".join(PackedStringArray(c.minus)) + "."
+	if c.plus.is_empty() and c.minus.is_empty():
+		t += " Связки не изменятся."
+	synergy_lbl.text = t
+	synergy_lbl.add_theme_color_override("font_color", ACC if c.gain > 0 else (RED if c.gain < 0 else INK))
+
+func preview_off() -> void:
+	synergy_lbl.text = game.synergy_text()
+	synergy_lbl.add_theme_color_override("font_color", DIM)
+
+func hint_slot(b: Button, i: int) -> void:
+	b.mouse_entered.connect(preview.bind(i))
+	b.focus_entered.connect(preview.bind(i))
+	b.mouse_exited.connect(preview_off)
+	if pick_sel == null or picked:
+		return
+	var best := best_gain(pick_sel)
+	if best > 0 and game.links_change(game.body_with(pick_sel, i)).gain >= best:
+		var mark := label("лучше сюда", 10, Color("#191b32"), true)
+		mark.add_theme_stylebox_override("normal", box(ACC, ACC, 5, [0, 0, 0, 0], 1, 5))
+		mark.position = Vector2(6, -7)
+		b.add_child(mark)
+
+## Какой шаг линьки сейчас: он подсвечен всегда, а на первой линьке ещё и объяснён.
+func guide() -> void:
+	var now := 2 if picked else (1 if pick_sel != null else 0)
+	for i in 3:
+		heads_of[i].add_theme_color_override("font_color", ACC if i == now else DIM)
+	guide_box.visible = game.tutor.molt
+	guide_lbl.text = [
+		"После каждого слоя червь линяет и получает один модуль. Важно, кто стоит рядом: зелёная строка на карточке говорит, какую связку даст модуль. Выбери любой.",
+		"Теперь место в теле. Метка «лучше сюда» показывает, где связка сработает, а «+» просто удлиняет хвост. Наведи на место, чтобы увидеть, что изменится.",
+		"Модуль стоит. Остальное тело можно переставить двумя кликами. Готов — выбери, что ждёт на следующем слое.",
+	][now]
+
 func render_body() -> void:
+	guide()
 	clear(body_box)
 	var tri: Array = game.runs()
 	var segs: Array = game.worm.segs
 	for i in segs.size():
 		var s: Dictionary = segs[i]
 		var m: Dictionary = Data.MODS[s.t]
-		var b := seg_button(m.l, m.c, swap_sel == i, tri[i])
-		b.tooltip_text = m.n
+		var weldable: bool = swap_sel != null and game.can_weld(swap_sel, i)
+		var b := seg_button(game.seg_letter(s), m.c, swap_sel == i, tri[i], Color("#111111"), weldable, s.pw > 1.0, "seg_" + s.t, m.n + (" ×1.5" if s.pw > 1.0 else ""))
+		b.tooltip_text = m.n + (" (сварен, ×1.5)" if s.pw > 1.0 else "")
 		b.pressed.connect(_on_body.bind(i))
+		hint_slot(b, i)
 		body_box.add_child(b)
 	if pick_sel != null and not picked:
-		var b := seg_button("+", Color("#2a1f18"), false, false, INK)
+		var b := seg_button("+", Color("#2b3152"), false, false, INK)
+		b.custom_minimum_size = Vector2(88, 76)
+		b.add_theme_font_size_override("font_size", 26)
 		b.pressed.connect(_on_body.bind(-1))
+		hint_slot(b, -1)
 		body_box.add_child(b)
-	synergy_lbl.text = game.synergy_text()
+	weld_lbl.text = weld_hint()
+	preview_off()
+
+func weld_hint() -> String:
+	var segs: Array = game.worm.segs
+	if game.welds_left <= 0:
+		return "Сварка на этой линьке уже использована."
+	if swap_sel != null:
+		for i in segs.size():
+			if game.can_weld(swap_sel, i):
+				return "Кликни по сегменту в красной рамке, чтобы сварить пару в один. Отменить сварку нельзя."
+	var names: Array = []
+	for i in segs.size():
+		for j in range(i + 1, segs.size()):
+			var n: String = Data.MODS[segs[i].t].n
+			if game.can_weld(i, j) and not names.has(n):
+				names.append(n)
+	if names.is_empty():
+		return "Сварка: нужны два одинаковых несваренных сегмента."
+	return "Сварка (одна за линьку): кликни по двум одинаковым — станут одним, сила и прочность ×1.5, для тройки одно звено. Есть пары: %s." % ", ".join(PackedStringArray(names))
 
 func _on_body(i: int) -> void:
 	var segs: Array = game.worm.segs
@@ -328,6 +870,8 @@ func _on_body(i: int) -> void:
 		else:
 			segs[i] = game.mk_seg(pick_sel)
 		picked = true
+		game.snd.play("install")
+		molt_warn.visible = false
 		pick_sel = null
 		for x in picks_box.get_children():
 			x.disabled = true
@@ -337,6 +881,9 @@ func _on_body(i: int) -> void:
 		return
 	if swap_sel == null:
 		swap_sel = i
+	elif game.weld(swap_sel, i):
+		game.snd.play("weld")
+		swap_sel = null
 	else:
 		var t = segs[swap_sel]
 		segs[swap_sel] = segs[i]
@@ -355,8 +902,16 @@ func _draw_strip() -> void:
 		if i < strip_tri.size() and strip_tri[i]:
 			seg_strip.draw_circle(c, 19, GOLD)
 		seg_strip.draw_circle(c, 17, Color(0, 0, 0, 0.4))
-		seg_strip.draw_circle(c, 15, m.c)
-		seg_strip.draw_string(font_title, c + Vector2(-15, 4), m.l, HORIZONTAL_ALIGNMENT_CENTER, 30, 12, Color("#111111"))
+		var pic := Art.tex("seg_" + s.t)
+		if pic == null:
+			seg_strip.draw_circle(c, 15, m.c)
+		if s.pw > 1.0:
+			seg_strip.draw_arc(c, 15, 0, TAU, 24, Color.WHITE, 2)
+		if pic == null:
+			seg_strip.draw_string(font_title, c + Vector2(-15, 4), game.seg_letter(s), HORIZONTAL_ALIGNMENT_CENTER, 30, 12, Color("#111111"))
+		else:
+			var tall := 32.0 * pic.get_height() / pic.get_width()
+			seg_strip.draw_texture_rect(pic, Rect2(c.x - 16, c.y - tall / 2, 32, tall), false)
 		seg_strip.draw_rect(Rect2(x - 14, 34, 28, 3), Color.BLACK)
 		seg_strip.draw_rect(Rect2(x - 14, 34, 28 * maxf(0, s.hp / s.max), 3), RED)
 		x += 38
@@ -409,9 +964,9 @@ func stat(parent: Control, name: String) -> Label:
 	parent.add_child(h)
 	return v
 
-func make_bar(col: Color, sz := Vector2(100, 10)) -> Array:
+func make_bar(col: Color, sz := Vector2(100, 16)) -> Array:
 	var bg := ColorRect.new()
-	bg.color = Color.BLACK
+	bg.color = Color("#101124")
 	bg.custom_minimum_size = sz
 	bg.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -431,9 +986,20 @@ func stat_bar(parent: Control, name: String, col: Color) -> ColorRect:
 	parent.add_child(h)
 	return b[1]
 
-func overlay(root: Control) -> Array:
+## Число поверх полосы: видно, сколько осталось, а не только долю.
+func bar_value(fill: ColorRect) -> Label:
+	var l := label("", 11, Color.WHITE, true)
+	l.set_anchors_preset(Control.PRESET_FULL_RECT)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_color_override("font_outline_color", BG)
+	l.add_theme_constant_override("outline_size", 5)
+	fill.get_parent().add_child(l)
+	return l
+
+func overlay(root: Control, width := 820) -> Array:
 	var dim := ColorRect.new()
-	dim.color = Color(0.04, 0.027, 0.02, 0.88)
+	dim.color = Color(0.06, 0.065, 0.14, 0.88)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	dim.visible = false
 	root.add_child(dim)
@@ -441,12 +1007,12 @@ func overlay(root: Control) -> Array:
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	dim.add_child(center)
 	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", box(PANEL, Color("#3a2c22"), 14, [2, 2, 2, 2], 20, 24))
-	card.custom_minimum_size = Vector2(820, 0)
+	card.add_theme_stylebox_override("panel", box(PANEL, Color("#39466b"), 14, [2, 2, 2, 2], 20, 24))
+	card.custom_minimum_size = Vector2(width, 0)
 	center.add_child(card)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(770, 0)
+	scroll.custom_minimum_size = Vector2(width - 50, 0)
 	card.add_child(scroll)
 	var v := VBoxContainer.new()
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -460,17 +1026,17 @@ func overlay(root: Control) -> Array:
 
 func picks_grid() -> GridContainer:
 	var g := GridContainer.new()
-	g.columns = 4
+	g.columns = 3
 	g.add_theme_constant_override("h_separation", 10)
 	g.add_theme_constant_override("v_separation", 10)
 	return g
 
 func pick_style(sel: bool) -> StyleBoxFlat:
-	return box(Color("#2a1f18"), ACC if sel else Color("#3a2c22"), 12, [2, 2, 2, 2], 10, 12)
+	return box(Color("#2b3152"), ACC if sel else Color("#39466b"), 12, [2, 2, 2, 2], 10, 12)
 
-func pick_button(title: String, desc: String, cost := "", col := INK, sel := false, locked := false) -> Button:
-	var b := Button.new()
-	b.custom_minimum_size = Vector2(180, 44)
+func pick_button(title: String, desc: String, cost := "", col := INK, sel := false, locked := false, icon := "") -> Button:
+	var b := tap(Button.new())
+	b.custom_minimum_size = Vector2(248, 44)
 	b.size_flags_vertical = Control.SIZE_FILL
 	b.text = ""
 	b.add_theme_stylebox_override("normal", pick_style(sel))
@@ -491,21 +1057,35 @@ func pick_button(title: String, desc: String, cost := "", col := INK, sel := fal
 	r.add_theme_color_override("default_color", INK)
 	var t := "[b][color=#%s]%s[/color][/b]\n%s" % [col.to_html(false), title, desc]
 	if cost != "":
-		t += "\n[color=#ffc94a]%s[/color]" % cost
+		t += "\n[color=#a6ed91]%s[/color]" % cost
 	r.text = t
 	r.set_anchors_preset(Control.PRESET_FULL_RECT)
-	r.offset_left = 12
+	var pic := Art.tex(icon) if icon != "" else null
+	if pic != null:
+		var i := TextureRect.new()
+		i.texture = pic
+		i.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		i.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		i.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		i.position = Vector2(10, 8)
+		i.size = Vector2(58, 52)
+		b.add_child(i)
+	r.offset_left = 12 if pic == null else 78
 	r.offset_top = 10
 	r.offset_right = -12
 	r.offset_bottom = -10
 	b.add_child(r)
 	# высота кнопки по содержимому
 	r.resized.connect(func():
-		b.custom_minimum_size.y = maxf(44, r.get_content_height() + 22))
+		b.custom_minimum_size.y = maxf(44 if pic == null else 68, r.get_content_height() + 22))
+	return b
+
+func tap(b: Button) -> Button:
+	b.pressed.connect(func(): game.snd.play("click"))
 	return b
 
 func main_button(t: String) -> Button:
-	var b := Button.new()
+	var b := tap(Button.new())
 	b.text = t
 	b.custom_minimum_size = Vector2(0, 44)
 	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -517,17 +1097,45 @@ func main_button(t: String) -> Button:
 	b.add_theme_stylebox_override("pressed", box(ACC.darkened(0.15), ACC, 10, [0, 0, 0, 0], 12, 22))
 	b.add_theme_stylebox_override("focus", box(Color(0, 0, 0, 0), Color.WHITE, 10, [3, 3, 3, 3], 0, 0))
 	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-		b.add_theme_color_override(k, Color("#071311"))
+		b.add_theme_color_override(k, Color("#191b32"))
 	return b
 
-func seg_button(l: String, col: Color, sel: bool, tri: bool, fc := Color("#111111")) -> Button:
-	var b := Button.new()
+func side_button(t: String) -> Button:
+	var b := main_button(t)
+	for k in ["normal", "hover", "pressed"]:
+		b.add_theme_stylebox_override(k, box(Color("#39466b") if k == "hover" else Color("#2b3152"), ACC if k == "hover" else Color("#39466b"), 10, [2, 2, 2, 2], 10, 20))
+	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(k, INK)
+	return b
+
+func seg_button(l: String, col: Color, sel: bool, tri: bool, fc := Color("#111111"), weldable := false, welded := false, icon := "", caption := "") -> Button:
+	var b := tap(Button.new())
 	b.text = l
 	b.custom_minimum_size = Vector2(40, 40)
 	b.add_theme_font_override("font", font_title)
 	b.add_theme_font_size_override("font_size", 12)
 	var edge := Color.WHITE if sel else (GOLD if tri else Color(0, 0, 0, 0.4))
-	var s := box(col, edge, 20, [3, 3, 3, 3] if (sel or tri) else [2, 2, 2, 2], 0, 0)
+	if weldable:
+		edge = RED
+	var bw := 5 if weldable else (3 if (sel or tri) else 2)
+	if welded and not sel and not tri:
+		edge = Color("#111111")
+		bw = 5
+	var pic := Art.tex(icon) if icon != "" else null
+	var s := box(col, edge, 20, [bw, bw, bw, bw], 0, 0)
+	if pic != null:
+		b.text = caption
+		b.icon = pic
+		b.expand_icon = true
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		b.custom_minimum_size = Vector2(88, 76)
+		b.add_theme_font_size_override("font_size", 11)
+		if edge == Color("#111111") or edge == Color(0, 0, 0, 0.4):
+			edge = INK if welded else Color("#39466b")
+			bw = 2
+		s = box(Color("#2b3152"), edge, 10, [bw, bw, bw, bw], 5, 4)
+		fc = INK
 	for k in ["normal", "hover", "pressed", "focus"]:
 		b.add_theme_stylebox_override(k, s)
 	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
