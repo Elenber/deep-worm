@@ -60,6 +60,8 @@ var xp := 0.0
 var picks := 0            # сколько выборов ещё не сделано
 var offer: Array = []
 var choosing := false
+var resting := false     # открыт экран итогов между городами
+var tally := {}          # счёт по текущему городу для этого экрана
 var swaps := 0            # перевыборы
 var killed := 0           # съедено охотников
 var hurt_by := ""
@@ -462,6 +464,8 @@ func reset(from := 0) -> void:
 
 ## Новый город: способности и уровень остаются.
 func enter_town() -> void:
+	resting = false
+	new_tally()
 	scars = []
 	moving = 0.0
 	town_time = 0.0
@@ -509,6 +513,9 @@ func enter_town() -> void:
 func add_folk(x: float, car: bool) -> void:
 	folk.append({"x": x, "dir": 1.0 if randf() < 0.5 else -1.0, "v": randf_range(28, 60), "c": [Color("#ed8fb4"), Color("#ffd58a"), Color("#a8e6f0"), Color("#f1f0e8")].pick_random(), "t": randf() * 9, "car": car})
 
+func new_tally() -> void:
+	tally = {"floors": 0, "fell": 0, "folk": 0, "combo": 0, "hurt": {}, "level": level, "perks": perks.duplicate(), "events": events.done}
+
 ## Правый край города: деревни занимают не всю карту.
 func right() -> float:
 	return map.get("width", float(WW))
@@ -525,6 +532,7 @@ func skip_village() -> void:
 	travel(0)
 
 func toppled(p: Vector2, floors: int) -> void:
+	tally.fell += 1
 	shake = maxf(shake, 5.0 + floors * 0.15)
 	rings.append({"p": p, "l": 1.0, "r": 60.0 + floors * 2.0})
 	if floors >= 20:
@@ -542,6 +550,7 @@ func begin(from := 0) -> void:
 		picks = level - 1
 		mass = 3500.0
 		stage = stage_of(size())
+		new_tally()
 	running = true
 	paused = false
 	was_boost = true
@@ -555,6 +564,7 @@ func begin(from := 0) -> void:
 func finish(win := false) -> void:
 	running = false
 	choosing = false
+	resting = false
 	won_now = win
 	rec.end("win" if win else "death" if hp <= 0 else "stop")
 	note_town(win)
@@ -576,12 +586,31 @@ func town_done() -> void:
 	store()
 	rec.snap()
 	rec.note("eaten", {"town": town})
-	moving = 3.0
+	moving = 2.0
 	foes = []
 	shots = []
 	wrath.hunters = []
-	hud.flash("%s: съедено!" % map.n)
+	hud.flash(map.done)
 	snd.play("win")
+
+## Город доеден: экран итогов, пока игрок не нажмёт «Дальше».
+func rest() -> void:
+	resting = true
+	rec.asking()
+	hud.recap.open()
+
+func go_on() -> void:
+	if not resting:
+		return
+	resting = false
+	was_boost = true
+	rec.note("recap", {"sec": snappedf((Time.get_ticks_msec() - rec.asked) / 1000.0, 0.1)})
+	hud.recap.visible = false
+	next_town()
+
+## Следующий город; −1 — игрок выберет сам.
+func next_id() -> int:
+	return 0 if town == Tune.VILLAGE else -1 if town == 0 else Tune.CAPITAL
 
 func next_town() -> void:
 	if town == Tune.VILLAGE:
@@ -609,6 +638,7 @@ func travel(to: int) -> void:
 
 ## Звенящий этаж съеден: дом рассыплется сам.
 func rang(p: Vector2) -> void:
+	tally.fell += 1
 	for i in 3:
 		rings.append({"p": p, "l": 1.0 + 0.25 * i, "r": 130.0 + 60 * i})
 	shake = maxf(shake, 8)
@@ -656,15 +686,15 @@ func _process(dt: float) -> void:
 	now += dt
 	rec.frame(dt)
 	dt = minf(dt, 1.0 / 30.0)
-	if running and picks > 0 and not choosing and not paused and moving <= 0:
+	if running and picks > 0 and not choosing and not resting and not paused and moving <= 0:
 		ask()
-	if running and not paused and not choosing:
+	if running and not paused and not choosing and not resting:
 		var k := 1.0
 		if slow > 0:
 			slow -= dt
 			k = 0.3
 		step(dt * k)
-	var going: bool = running and not paused and not choosing
+	var going: bool = running and not paused and not choosing and not resting
 	snd.loop("dig", minf(1.0, vel.length() / 600.0) if going and not air else 0.0, dt)
 	snd.loop("wind", (0.35 if not air else 1.0) if going else 0.3, dt)
 	view(dt)
@@ -710,7 +740,7 @@ func step(dt: float) -> void:
 	if moving > 0:
 		moving -= dt
 		if moving <= 0:
-			next_town()
+			rest()
 			return
 	rage -= dt
 	heal()
@@ -893,6 +923,7 @@ func eat(dt: float) -> void:
 		var reach := r * (2.6 if up("gulp") else 1.0)
 		if absf(f.x - pos.x) < reach + 8 and absf(stand_at(f.x) - 8 - pos.y) < reach + 10:
 			folk.remove_at(i)
+			tally.folk += 1
 			swallow(Vector2(f.x, stand_at(f.x) - 8), 2.0 if f.car else 1.0, f.c)
 	if up("tail") and segs.size() > 0:
 		var end: Vector2 = segs[-1]
@@ -942,6 +973,7 @@ func swallow(p: Vector2, n: float, col: Color) -> void:
 	if air:
 		combo += 1
 		best_combo = maxi(best_combo, combo)
+		tally.combo = maxi(tally.combo, combo)
 		meals += 1
 		if meals >= meals_need() or n >= 3.0 and col == Color("#ed629f"):
 			meals = 0
@@ -970,6 +1002,7 @@ func ate_block(x: float, y: float, kind: int, part: float) -> void:
 	var info: Dictionary = Tune.BLOCKS[kind]
 	form.ate_floor()
 	rec.floor_gone(kind)
+	tally.floors += 1
 	lesson.did("dive")
 	if part >= 1.0:
 		swallow(Vector2(x, y), info.food, map.walls[kind])
@@ -1019,6 +1052,7 @@ func hurt(f: Dictionary, d: float) -> void:
 	if f.hp <= 0 and foes.has(f):
 		foes.erase(f)
 		lesson.did(f.k)
+		tally.folk += 1
 		swallow(f.p, Tune.FOES[f.k].food * (2 if up("hunt") else 1), Color("#ed629f"))
 		if up("hunt"):
 			dashes = dash_max()
@@ -1101,6 +1135,7 @@ func step_shots(dt: float) -> void:
 					if absf(folk[k].x - b.p.x) < 10 and absf(stand_at(folk[k].x) - 8 - b.p.y) < 14:
 						swallow(b.p, 1.0, folk[k].c)
 						folk.remove_at(k)
+						tally.folk += 1
 						dead = true
 						break
 		elif not dead:
@@ -1132,6 +1167,7 @@ func wound(d: float, p: Vector2, by := "") -> void:
 	hp -= d
 	hurt_by = by
 	rec.hurt(by, d)
+	tally.hurt[by] = tally.hurt.get(by, 0.0) + d
 	hits += 1
 	shake = maxf(shake, 6)
 	say(p + Vector2(0, -24), "−%d" % maxi(1, roundi(d)), Color("#ed629f"))
@@ -1195,6 +1231,9 @@ func _unhandled_key_input(e: InputEvent) -> void:
 			hud.menu.back()
 	elif e.keycode == KEY_ESCAPE and hud.den.visible:
 		hud.menu.open_main()
+	elif resting:
+		if e.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+			hud.recap.press()
 	elif choosing and e.keycode in [KEY_1, KEY_2, KEY_3]:
 		take(e.keycode - KEY_1)
 	elif choosing and e.keycode == KEY_R:
@@ -1209,7 +1248,7 @@ func _unhandled_key_input(e: InputEvent) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and running and rec:
 		rec.end("closed")
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and running and not choosing and aim_override == null and hud:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and running and not choosing and not resting and aim_override == null and hud:
 		paused = true
 		hud.show_pause(true)
 
@@ -1300,7 +1339,7 @@ func _draw() -> void:
 		draw_string_outline(font, Vector2(-200, 0), q.s, HORIZONTAL_ALIGNMENT_CENTER, 400, sz, 8, Color(0.1, 0.105, 0.2, a))
 		draw_string(font, Vector2(-200, 0), q.s, HORIZONTAL_ALIGNMENT_CENTER, 400, sz, Color(q.c, a))
 	draw_set_transform(Vector2.ZERO)
-	if running and not choosing and aim_override == null:
+	if running and not choosing and not resting and aim_override == null:
 		draw_arc(get_global_mouse_position(), 9 * z, 0, TAU, 24, Color(1, 1, 1, 0.7), 2 * z)
 
 ## Купол над дворцом и лучи к генераторам, пока они целы.

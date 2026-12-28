@@ -33,6 +33,7 @@ var choice_t := 0.0
 var go: Button
 var menu
 var pause: Control
+var recap
 var red := 0.0
 var msg_t := 0.0
 var cards := {}
@@ -114,6 +115,10 @@ func setup(game) -> void:
 	reroll.pressed.connect(func(): if choice_t <= 0: g.swap())
 	cc.add_child(reroll)
 	choice.visible = false
+
+	recap = preload("res://scripts/hungry/recap.gd").new()
+	recap.setup(g, self)
+	root.add_child(recap)
 
 	pause = full(ColorRect.new())
 	pause.color = Color(0.08, 0.085, 0.17, 0.75)
@@ -335,6 +340,7 @@ func refresh() -> void:
 
 func show_den() -> void:
 	run.visible = false
+	recap.visible = false
 	choice.visible = false
 	den.visible = true
 	pause.visible = false
@@ -370,6 +376,7 @@ func towns() -> String:
 	return "Съедено: " + ", ".join(bits) if not bits.is_empty() else "Окраина: лучший заход %d%%" % roundi(g.best(0) * 100)
 
 func show_run() -> void:
+	recap.visible = false
 	choice.visible = false
 	menu.visible = false
 	den.visible = false
@@ -394,11 +401,14 @@ func tick(dt: float) -> void:
 	red = move_toward(red, 0.0, dt * 2.5)
 	msg_t -= dt
 	choice_t -= dt
+	recap.wait -= dt
 	msg.modulate.a = clampf(msg_t * 2, 0, 1)
 	if not run.visible:
 		return
 	tip.text = ""
-	if g.lesson.on:
+	if g.resting:
+		pass
+	elif g.lesson.on:
 		tip.text = g.lesson.text() if g.moving <= 0 else ""
 	elif g.form.tip_t > 0:
 		tip.text = g.form.info(g.form.path if g.form.path != "" else g.form.kind).tip

@@ -32,6 +32,8 @@ func run() -> void:
 		var ten := 0.0
 		while game.running and steps < 3600 * 40:
 			steps += 1
+			if game.resting:
+				game.go_on()
 			while game.running and (game.choosing or game.picks > 0 and game.moving <= 0):
 				if not game.choosing:
 					game.ask()

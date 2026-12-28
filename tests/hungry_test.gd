@@ -28,6 +28,14 @@ func steps(n: int) -> void:
 		if game.running:
 			game.step(1.0 / 60.0)
 
+## Город съеден: доползти до экрана итогов и пройти его.
+func pass_on() -> void:
+	for i in 200:
+		if not game.resting: steps(1)
+	check(game.resting and game.hud.recap.visible and game.hud.recap.body.get_child_count() == 3, "между городами экран итогов: " + game.map.done)
+	game.go_on()
+	check(not game.resting and not game.hud.recap.visible, "экран итогов закрылся")
+
 func run() -> void:
 	await process_frame
 	await process_frame
@@ -111,7 +119,7 @@ func run() -> void:
 	check(game.lesson.key() == "rest", "последний урок")
 	game.city.gone = game.city.total
 	var lvl: int = game.level
-	for i in 200: steps(1)
+	pass_on()
 	check(game.town == 0 and game.running and game.level >= lvl and not game.lesson.on, "после деревень Окраина, уровень остался")
 	game.finish()
 	game.hunt()
@@ -330,14 +338,23 @@ func run() -> void:
 	game.city.gone = game.city.total * 0.95
 	steps(1)
 	check(game.running and game.moving > 0 and int(game.save.wins["0"]) == 1, "город съеден, заход продолжается")
+	game.tally.floors = 812; game.tally.fell = 14
 	for i in 200:
-		if not game.choosing: steps(1)
+		if not game.resting: steps(1)
+	var ev := InputEventKey.new()
+	ev.keycode = KEY_ENTER
+	ev.pressed = true
+	game._unhandled_key_input(ev)
+	check(game.resting, "экран итогов не пролистывается случайным нажатием")
+	game.hud.recap.wait = 0.0
+	game._unhandled_key_input(ev)
+	check(not game.resting, "Enter ведёт дальше")
 	check(game.city_offer() and game.offer.size() == 3 and game.hud.choice.visible, "после Окраины выбор из трёх городов")
 	game.take(0)
 	check(game.running and not game.choosing and game.town == 1 and game.map.sand and game.up("teeth") == 2 and game.form.kind == "ram", "переполз в порт со способностями")
 	check(game.port_open(), "порт открыт и из логова")
 	game.city.gone = game.city.total * 0.95
-	for i in 200: steps(1)
+	pass_on()
 	check(game.running and game.town == Tune.CAPITAL, "после второго города — Столица")
 	game.begin(-1)
 	check(game.city_offer() and game.picks == Tune.PORT_LEVELS, "из логова можно начать со второго города")
@@ -518,6 +535,12 @@ func run() -> void:
 		await process_frame
 		await process_frame
 		var form_fits: bool = view.encloses(game.hud.choice_row.get_global_rect())
+		game.rest()
+		await process_frame
+		await process_frame
+		check(game.hud.recap.size.distance_to(view.size) < 4 and view.encloses(game.hud.recap.body.get_global_rect()), "экран итогов помещается: %s" % view.size)
+		game.resting = false
+		game.hud.recap.visible = false
 		game.ask_city()
 		await process_frame
 		await process_frame
