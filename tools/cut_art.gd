@@ -7,6 +7,9 @@ const SHEETS := {
 	"worm": [4, 2, "head_drill,head_maw,head_ram,tail,seg_gun,seg_flak,seg_rocket,seg_laser"],
 	"modules": [4, 2, "seg_gen,seg_armor,seg_magnet,seg_mines,seg_shield,seg_sonar,seg_cooler,chest"],
 	"enemies": [4, 2, "base,base_elite,tank,bunker,sensor,drone,digger,boss"],
+	"alloys": [4, 2, "seg_swarm,seg_reactor,seg_rail,seg_living,seg_spikes,seg_mirror,seg_depth,seg_hive"],
+	"modules2": [2, 2, "seg_anchor,seg_decoy,seg_cutter,seg_saver"],
+	"pump": [2, 1, "pump,pump_open"],
 }
 const SCENES := ["backdrop", "menu"]
 const OUT := "res://assets/art/"

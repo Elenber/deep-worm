@@ -135,9 +135,9 @@ static func draw(g, e: Dictionary, tint: Color, flash: bool) -> void:
 			g.draw_line(Vector2(x - 11, e.y + y2), Vector2(x + 11, e.y + y2), steel, 7)
 		if p.hp < PIPE_HP:
 			g.draw_arc(Vector2(x, e.y + p.at), 14, 0, TAU, 20, Color("#a6ed91"), 3)
-	if g.sprite("pump", Vector2(e.x, e.y + 4), 150, true, 0, tint):
+	if g.sprite("pump_open" if e.open else "pump", Vector2(e.x, e.y + 4), 160, true, 0, tint):
 		return
-	# картинки пока нет: башня с поршнем
+	# нет картинки: башня с поршнем
 	var body := Color.WHITE if flash else Color("#39466b")
 	var up := 10 * sin(g.now * 4) if not e.open else 0.0
 	g.draw_rect(Rect2(e.x - 9, e.y - 128 + up, 18, 50), ink)
