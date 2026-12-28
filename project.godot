@@ -12,7 +12,7 @@ config_version=5
 
 config/name="Глубинный змей"
 config/description="Прототип рогалика про механического червя (порт HTML-прототипа)."
-run/main_scene="res://scenes/main.tscn"
+run/main_scene="res://scenes/hungry.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 
 [display]
