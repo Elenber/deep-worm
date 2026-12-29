@@ -1,6 +1,6 @@
 extends Node2D
-## «Прожорливый»: заход на 15–25 минут через два города. Червь ест, растёт и качается на ходу,
-## а люди злятся всё сильнее, пока не задавят его.
+## «Прожорливый»: город не кончается, он отстраивается и звереет, пока не задавит червя.
+## Дальше пускает только лихое условие города: убить Матку, вырасти, продержаться.
 ## Самостоятельная пробная версия: от большой игры взяты земля, картинки и звук.
 
 const Tune := preload("res://scripts/hungry/tune.gd")
@@ -10,12 +10,15 @@ const Vents := preload("res://scripts/hungry/vents.gd")
 const Boss := preload("res://scripts/hungry/boss.gd")
 const Record := preload("res://scripts/hungry/record.gd")
 const Lesson := preload("res://scripts/hungry/lesson.gd")
+const Deep := preload("res://scripts/hungry/deep.gd")
+const Tide := preload("res://scripts/hungry/tide.gd")
+const Goals := preload("res://scripts/hungry/goals.gd")
 const Wrath := preload("res://scripts/hungry/wrath.gd")
 const City := preload("res://scripts/hungry/city.gd")
 const Art := preload("res://scripts/art.gd")
 const C := 5
 const GW := 1440              # вдвое шире прежней карты
-const GH := 260
+const GH := 380
 const WW := GW * C
 const WH := GH * C
 const SAVE := "user://hungry.json"
@@ -40,9 +43,12 @@ var rec: Record
 var lesson: Lesson
 var boss: Boss
 var form: Form
+var deep: Deep
+var tide: Tide
+var goals: Goals
 var font: Font = preload("res://assets/fonts/RussoOne-Regular.ttf")
 
-var save := {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "set": {}}
+var save := {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "times": {}, "set": {}}
 const OPTS := {"sfx": 0.8, "amb": 0.6, "shake": 1.0, "full": 0.0, "test": 0.0}
 var map: Dictionary = Tune.CITIES[0]   # какой город едим
 
@@ -65,6 +71,8 @@ var tally := {}          # счёт по текущему городу для э
 var swaps := 0            # перевыборы
 var killed := 0           # съедено охотников
 var hurt_by := ""
+var passed := false       # условие города выполнено
+var heat := 0.0           # жар-камень: сколько ещё греет
 var moving := 0.0         # переход в следующий город, секунд до него
 var mass := 0.0
 var food := 0.0
@@ -99,6 +107,8 @@ var shell := false        # Панцирь цел
 var diving := false
 var later: Array = []     # отложенные удары: {t, p, r, d}
 var spikes_cd := 0.0
+var roar_cd := 0.0
+var quill_cd := 0.0
 var hits := 0
 var won_now := false
 var new_best := false
@@ -143,6 +153,9 @@ func _ready() -> void:
 	lesson = Lesson.new(self)
 	boss = Boss.new(self)
 	form = Form.new(self)
+	deep = Deep.new(self)
+	tide = Tide.new(self)
+	goals = Goals.new(self)
 	rec.clear()
 	hud = preload("res://scripts/hungry/hud.gd").new()
 	add_child(hud)
@@ -174,7 +187,7 @@ func has_progress() -> bool:
 func new_game() -> void:
 	if FileAccess.file_exists(SAVE):
 		DirAccess.copy_absolute(ProjectSettings.globalize_path(SAVE), ProjectSettings.globalize_path(SAVE.replace(".json", "_old.json")))
-	save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "set": save.get("set", {})}
+	save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "times": {}, "set": save.get("set", {})}
 	store()
 	reset()
 
@@ -197,12 +210,16 @@ func load_save() -> void:
 			save.set = {"sfx": 0.0, "amb": 0.0}
 		save.erase("mute")
 
+## Сколько секунд продержался в городе лучший заход.
 func best(i: int) -> float:
-	return float(save.bests.get(str(i), 0.0))
+	return float(save.get("times", {}).get(str(i), 0.0))
 
-## Окраина съедена хоть раз: можно начинать со второго города.
+## Город открыт, когда выполнено условие предыдущего.
+func open(i: int) -> bool:
+	return i == 0 or int(save.wins.get(str(i - 1), 0)) > 0
+
 func port_open() -> bool:
-	return int(save.wins.get("0", 0)) > 0
+	return open(1)
 
 func store() -> void:
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
@@ -238,22 +255,36 @@ func need() -> float:
 		return Tune.LEVEL + Tune.LEVEL_ADD * (level - 1)
 	return (Tune.LEVEL + Tune.LEVEL_ADD * (Tune.LEVEL_EARLY - 1)) * pow(Tune.LEVEL_K, level - Tune.LEVEL_EARLY)
 
+func organs() -> Array:
+	return perks.keys().filter(func(k): return Tune.UPS.has(k))
+
+## Какую развилку выбрал орган; пусто — ещё никакой.
+func fork_of(k: String) -> String:
+	for f in Tune.UPS[k].fork:
+		if up(f) > 0:
+			return f
+	return ""
+
 func perk_open(k: String) -> bool:
-	var b: String = Tune.before(k)
-	return up(k) < Tune.UPS[k].max and (b == "" or up(b) > 0)
+	return up(k) < Tune.RANKS and (up(k) > 0 or organs().size() < Tune.SLOTS)
 
 func make_offer() -> void:
 	offer = form.offer(level - picks + 1)
 	if not offer.is_empty():
 		return
+	# орган дорос до развилки — сперва она
+	for k in organs():
+		if up(k) >= Tune.FORK_AT and fork_of(k) == "":
+			offer = Tune.UPS[k].fork.duplicate()
+			return
 	var all: Array = Tune.UPS.keys().filter(perk_open)
 	all.shuffle()
-	# хотя бы одна из трёх меняет игру, если такая доступна
-	all.sort_custom(func(a, b): return Tune.UPS[a].has("new") and not Tune.UPS[b].has("new"))
-	var fresh: Array = all.filter(func(k): return Tune.UPS[k].has("new")).slice(0, 1 if randf() < 0.7 else 2)
-	var rest: Array = all.filter(func(k): return not fresh.has(k))
-	rest.shuffle()
-	offer = (fresh + rest).slice(0, 3)
+	# пока есть места, всегда можно и вырастить своё, и взять новое
+	var own: Array = all.filter(func(k): return up(k) > 0)
+	var fresh: Array = all.filter(func(k): return up(k) == 0)
+	var n := 1 if randf() < 0.5 else 2
+	offer = own.slice(0, n) + fresh.slice(0, 3 - n)
+	offer += (own.slice(n) + fresh.slice(3 - n)).slice(0, 3 - offer.size())
 	offer.shuffle()
 
 func ask() -> void:
@@ -276,15 +307,14 @@ func take(i: int) -> void:
 		was_boost = true
 		offer = []
 		hud.show_choice()
-		travel(int(k.trim_prefix("city")))
+		begin(int(k.trim_prefix("city")))
 		return
 	if form_offer():
 		form.take(k)
 	else:
 		perks[k] = up(k) + 1
 	match k:
-		"belly": mend(25)
-		"start": mass += 120
+		"belly": mend(20)
 		"skin": shell = true
 		"leap": dashes = dash_max()
 	picks -= 1
@@ -294,20 +324,23 @@ func take(i: int) -> void:
 	hud.show_choice()
 
 func form_offer() -> bool:
-	return not offer.is_empty() and not Tune.UPS.has(offer[0]) and not city_offer()
+	return not offer.is_empty() and (Tune.FORMS.has(offer[0]) or Tune.PATHS.has(offer[0]))
+
+func fork_offer() -> bool:
+	return not offer.is_empty() and Tune.FORKS.has(offer[0])
 
 func city_offer() -> bool:
 	return not offer.is_empty() and offer[0].begins_with("city")
 
 func swap() -> void:
-	if choosing and not form_offer() and not city_offer() and swaps > 0:
+	if choosing and Tune.UPS.has(offer[0]) and swaps > 0:
 		swaps -= 1
 		rec.note("swap", {"of": offer})
 		make_offer()
 		hud.show_choice()
 
 func hp_max() -> float:
-	return Tune.HP + 25.0 * up("belly") + 5.0 * den("hp")
+	return Tune.HP + 20.0 * up("belly") + Tune.LEVEL_HP * (level - 1) + 6.0 * den("hp")
 
 func mend(n: float) -> void:
 	if hp > 0:   # добитого еда не поднимает
@@ -318,16 +351,16 @@ func size() -> float:
 	return 1.0 + Tune.BIG * (1.0 - exp(-mass / Tune.GROW))
 
 func bite_r() -> float:
-	return 24.0 * size() * (1.0 + 0.18 * up("maw")) * form.reach()
+	return 24.0 * size() * (1.0 + 0.15 * up("maw")) * form.reach()
 
 func power() -> float:
-	return Tune.POWER[stage] * (1.0 + 0.3 * up("teeth")) * (1.33 if rage > 0 else 1.0) * (1.0 + 0.03 * den("bite")) * form.strength()
+	return Tune.POWER[stage] * (1.0 + 0.5 * up("jaws")) * (1.33 if rage > 0 else 1.0) * (1.5 if heat > 0 else 1.0) * (1.0 + 0.03 * den("bite")) * (1.0 + Tune.LEVEL_BITE * level) * form.strength()
 
 func pace() -> float:
-	return 330.0 * pow(size(), 0.45) * (1.0 + 0.08 * up("speed")) * (1.0 + 0.02 * den("pace")) * (1.33 if rage > 0 else 1.0)
+	return 330.0 * pow(size(), 0.45) * (1.0 + 0.07 * up("speed")) * (1.0 + 0.02 * den("pace")) * (1.33 if rage > 0 else 1.0)
 
 func dash_max() -> int:
-	return 1 + up("leap")
+	return 1 + int(up("leap") > 0) + int(up("leap") > 3)
 
 func want_segs() -> int:
 	return mini(30, 6 + int(mass / 90.0))
@@ -444,6 +477,8 @@ func heal() -> void:
 func reset(from := 0) -> void:
 	town = from
 	clock = 0.0
+	heat = 0.0
+	wrath.anger = 0.0
 	perks = {}
 	level = 1
 	xp = 0.0
@@ -469,6 +504,7 @@ func enter_town() -> void:
 	scars = []
 	moving = 0.0
 	town_time = 0.0
+	passed = false
 	map = Tune.CITIES[town]
 	gen_ground()
 	city.build()
@@ -476,7 +512,10 @@ func enter_town() -> void:
 	boss.reset()
 	lesson.reset()
 	events.reset()
-	wrath.reset(Tune.ANGER_START[town])
+	wrath.reset(Tune.ANGER_START[town] + wrath.anger * Tune.ANGER_KEEP)
+	deep.reset()
+	tide.reset()
+	goals.reset()
 	foes = []; folk = []; shots = []; bits = []; pops = []; rings = []
 	stage = stage_of(size())
 	pos = Vector2(130, line_at(130) + 150)
@@ -522,7 +561,10 @@ func right() -> float:
 
 ## Обычное начало захода. Кто ещё не прошёл деревни, начинает с них.
 func hunt() -> void:
-	begin(Tune.VILLAGE if not save.wins.has(str(Tune.VILLAGE)) and not port_open() else 0)
+	if not port_open():
+		begin(Tune.VILLAGE if not save.wins.has(str(Tune.VILLAGE)) else 0)
+	else:
+		ask_city()
 
 ## Деревни можно пропустить из паузы.
 func skip_village() -> void:
@@ -539,16 +581,16 @@ func toppled(p: Vector2, floors: int) -> void:
 		say(p + Vector2(0, -40), "рухнул!", Color("#ffd58a"), true)
 	snd.play("bigboom" if floors >= 30 else "boom", p.distance_to(pos))
 
-## from: 0 — с Окраины, −1 — сразу к выбору второго города, иначе прямо в этот город.
+## Заход с этого города.
 func begin(from := 0) -> void:
 	town_from = from
 	rec.clear()
-	reset(maxi(0, from))
-	if from != 0 and from != Tune.VILLAGE:
-		# даём уровни, которые набрал бы по дороге
-		level += Tune.PORT_LEVELS + (6 if from == Tune.CAPITAL else 0)
+	reset(from)
+	if Tune.HEAD_START[from] > 0:
+		# даём часть уровней, которые набрал бы по дороге
+		level += Tune.HEAD_START[from]
 		picks = level - 1
-		mass = 3500.0
+		mass = 1500.0 + 100.0 * level
 		stage = stage_of(size())
 		new_tally()
 	running = true
@@ -558,8 +600,6 @@ func begin(from := 0) -> void:
 	rec.start(from)
 	hud.show_run()
 	snd.play("breach")
-	if from < 0:
-		ask_city()
 
 func finish(win := false) -> void:
 	running = false
@@ -575,13 +615,16 @@ func finish(win := false) -> void:
 
 func note_town(eaten: bool) -> void:
 	var id := str(town)
-	new_best = city.share() > best(town) + 0.001
-	save.bests[id] = maxf(best(town), city.share())
+	new_best = town_time > best(town) + 1.0
+	if not save.has("times"):
+		save.times = {}
+	save.times[id] = maxf(best(town), town_time)
 	if eaten:
 		save.wins[id] = int(save.wins.get(id, 0)) + 1
 
-## Город съеден: дальше второй на выбор, потом Столица.
+## Условие города выполнено: можно ползти дальше или остаться и доедать.
 func town_done() -> void:
+	passed = true
 	note_town(true)
 	store()
 	rec.snap()
@@ -608,20 +651,39 @@ func go_on() -> void:
 	hud.recap.visible = false
 	next_town()
 
-## Следующий город; −1 — игрок выберет сам.
 func next_id() -> int:
-	return 0 if town == Tune.VILLAGE else -1 if town == 0 else Tune.CAPITAL
+	return 0 if town == Tune.VILLAGE else mini(Tune.CAPITAL, town + 1)
 
 func next_town() -> void:
-	if town == Tune.VILLAGE:
-		travel(0)
-	elif town == 0:
-		ask_city()
-	else:
-		travel(Tune.CAPITAL)
+	travel(next_id())
+
+## Остаться в пройденном городе: он злится дальше.
+func stay() -> void:
+	if not resting:
+		return
+	resting = false
+	was_boost = true
+	hud.recap.visible = false
+	rec.note("stay")
+	hud.flash("Остался. Дальше только злее")
+
+## Насколько выполнено условие города.
+## Уровень для порта: не меньше записанного и хотя бы на десяток выше того, с каким приполз.
+func gate_level(i: int, came: int) -> int:
+	return maxi(Tune.CITIES[i].gate.n, came + Tune.CITIES[i].gate.more)
+
+func gate_need() -> int:
+	return gate_level(town, tally.level) if map.gate.k == "level" else map.gate.n
+
+func gate_have() -> int:
+	match map.get("gate", {}).get("k", ""):
+		"boss": return boss.slain
+		"level": return level
+		"time": return int(town_time)
+	return 0
 
 func ask_city() -> void:
-	offer = ["city1", "city2", "city3"]
+	offer = range(Tune.VILLAGE).filter(open).map(func(i): return "city%d" % i)
 	choosing = true
 	rec.asking()
 	hud.show_choice()
@@ -666,7 +728,17 @@ func goal_text() -> String:
 	if lesson.on:
 		return "Деревни: урок %d из %d" % [lesson.at + 1, Lesson.STEPS.size()]
 	if not map.has("capital"):
-		return "%s: %d%% из %d%%" % [map.n, floori(city.share() * 100), roundi(map.win * 100)]
+		if passed:
+			return "Город пройден: держись, сколько сможешь"
+		var have := gate_have()
+		match map.gate.k:
+			"boss":
+				var wait: float = Tune.BOSS_AT + Tune.BOSS_EVERY * boss.wakes - town_time
+				return map.gate.t + (": %d из %d" % [have, map.gate.n] if map.gate.n > 1 else "") + ("" if boss.on else " · %d:%02d" % [int(maxf(0, wait)) / 60, int(maxf(0, wait)) % 60])
+			"level":
+				return "Вырасти до %d уровня: сейчас %d" % [gate_need(), have]
+			_:
+				return "%s: %d:%02d" % [map.gate.t, have / 60, have % 60]
 	var n: int = city.gens()
 	if n > 0:
 		return "Столица: генераторы %d из 3" % (3 - n)
@@ -693,6 +765,7 @@ func _process(dt: float) -> void:
 		if slow > 0:
 			slow -= dt
 			k = 0.3
+		k = minf(k, lesson.slow())
 		step(dt * k)
 	var going: bool = running and not paused and not choosing and not resting
 	snd.loop("dig", minf(1.0, vel.length() / 600.0) if going and not air else 0.0, dt)
@@ -725,6 +798,8 @@ func cam_goal() -> Vector2:
 	to.x = clampf(to.x, half.x, right() - half.x) if half.x * 2 < right() else right() / 2.0
 	# под землёй город остаётся в кадре: видно, куда вылетать
 	to.y = maxf(minf(to.y, line_at(pos.x) + half.y * 0.3), pos.y - half.y * 0.72)
+	# глубоко внизу важнее видеть, что вокруг, а не город
+	to.y = lerpf(to.y, pos.y, clampf((pos.y - line_at(pos.x) - 260) / 260.0, 0, 1))
 	to.y = minf(to.y, WH - half.y)
 	return to
 
@@ -743,6 +818,7 @@ func step(dt: float) -> void:
 			rest()
 			return
 	rage -= dt
+	heat -= dt
 	heal()
 	move(dt)
 	eat(dt)
@@ -753,14 +829,20 @@ func step(dt: float) -> void:
 			smash(q.p, q.r, q.d, q.has("quiet"))
 	city.step(dt)
 	events.step(dt)
+	if not map.has("calm"):
+		city.rebuild(dt)
 	vents.step(dt)
 	boss.step(dt)
+	deep.step(dt)
 	if moving <= 0:
 		wrath.step(dt)
+		tide.step(dt)
+		goals.step(dt)
 	step_foes(dt)
 	step_folk(dt)
 	step_shots(dt)
 	step_guns(dt)
+	step_roar(dt)
 	for list in [bits, pops, rings]:
 		for i in range(list.size() - 1, -1, -1):
 			list[i].l -= dt * (2.0 if list == rings else 1.0)
@@ -780,8 +862,20 @@ func step(dt: float) -> void:
 			finish(true)
 		elif not boss.on and city.palace_gone() >= 0.6 and city.gens() == 0:
 			boss.wake(city.cols.filter(func(c): return c.house == palace_house())[5].x)
-	elif city.share() >= map.win and moving <= 0 and not choosing and lesson.ready_to_go():
-		town_done()
+	elif map.has("calm"):
+		if city.share() >= map.win and moving <= 0 and not choosing and lesson.ready_to_go():
+			town_done()
+	elif moving <= 0:
+		if boss.dead:
+			boss.dead = false
+			mend(hp_max() * 0.4)
+			level += 1
+			picks += 1
+			hud.flash("Матка мертва! +уровень")
+		if not boss.on and town_time > Tune.BOSS_AT + Tune.BOSS_EVERY * boss.wakes:
+			boss.wake(clampf(pos.x + (700 if pos.x < WW / 2 else -700), 200, WW - 200))
+		if not passed and gate_have() >= gate_need():
+			town_done()
 
 func move(dt: float) -> void:
 	var aim: Vector2 = aim_override if aim_override != null else get_global_mouse_position()
@@ -793,20 +887,20 @@ func move(dt: float) -> void:
 	form.step(dt, boost)
 	var want := (aim - pos).angle()
 	if not air:
-		var fast := run * (1.6 if boost else 1.0)
+		var fast := run * ((2.0 if up("sprint") else 1.6) if boost else 1.0) * (1.12 if up("grip") else 1.0)
 		var turn := (3.4 if boost else 4.4) / pow(s, 0.25) * (1.4 if up("grip") else 1.0)
 		ang += clampf(wrapf(want - ang, -PI, PI), -turn * dt, turn * dt)
 		vel = vel.lerp(Vector2.from_angle(ang) * fast, minf(1.0, 9 * dt))
 		var ore := carve(pos + Vector2.from_angle(ang) * 10 * s, ceili(4.0 * s))
 		if ore > 0:
-			gain(ore * 0.05 * (1 + up("ore")))
+			gain(ore * 0.05 * (1.0 + 0.7 * up("ore")))
 		if randf() < 0.5:
 			burst(pos, 1, map.ground[1], 130)
 		quake_cd -= dt
 		if up("quake") and boost and quake_cd <= 0 and pos.y < line_at(pos.x) + 170 * sqrt(s):
 			quake_cd = 0.25
 			shake = maxf(shake, 4)
-			city.bite(Vector2(pos.x, line_at(pos.x) - 8), 46 * sqrt(s), power() * 0.6, 0.7, 0.2)
+			city.bite(Vector2(pos.x, line_at(pos.x) - 8), (92 if up("wide") else 46) * sqrt(s), power() * (0.4 + 0.12 * up("quake")), 0.7, 0.2)
 		if pos.y < line_at(pos.x) - 4:
 			leave_ground(boost)
 	else:
@@ -822,6 +916,8 @@ func move(dt: float) -> void:
 			form.dashed()
 			rec.acc.dash += 1
 			lesson.did("dash")
+			if up("whip") and segs.size() > 0:
+				smash(segs[-1], 95 * sqrt(s), power() * 2.0)
 			diving = up("dive") > 0 and sin(want) > 0.55
 			leaps += 1
 			meals = 0
@@ -862,9 +958,9 @@ func leave_ground(boost: bool) -> void:
 	snd.play("breach" if boost else "dirt", 0.0, 1.1 / sqrt(s))
 	burst(pos, 22, map.ground[1], 340 * sqrt(s))
 	# удар снизу: чем сильнее разгон, тем шире
-	var r := (46.0 + 26.0 * up("slam")) * s * (1.35 if boost else 1.0) * form.slam()
+	var r := (46.0 + 20.0 * up("slam")) * s * (1.35 if boost else 1.0) * form.slam()
 	var blow: float = power() * form.slam_power()
-	vel *= 1.0 + 0.15 * form.charge
+	vel *= (1.0 + 0.15 * form.charge) * (1.25 if boost and up("spring") else 1.0)
 	form.left_ground()
 	rings.append({"p": pos, "l": 1.0, "r": r})
 	city.bite(pos, r, blow * (1.5 if boost else 1.0), 0.6, 0.15)
@@ -911,7 +1007,7 @@ func eat(dt: float) -> void:
 		rec.acc.grind += dt
 	if res.x > 0:
 		# прочный этаж тормозит, мелочь пролетаем насквозь
-		vel *= form.drag() if res.y > 0 else 0.965
+		vel *= (lerpf(form.drag(), 1.0, 0.5) if up("jaws") else form.drag()) if res.y > 0 else 0.965
 		shake = maxf(shake, 3.0 + res.y)
 	strike(pos, r, power())
 	for f in foes.duplicate():
@@ -928,25 +1024,42 @@ func eat(dt: float) -> void:
 	if up("tail") and segs.size() > 0:
 		var end: Vector2 = segs[-1]
 		if map.sand or end.y < line_at(end.x):
-			city.bite(end, r * 0.7, power() * 0.7, 0.9, 0.15)
-			strike(end, r * 0.7, power())
+			var wide := r * (0.5 + 0.08 * up("tail"))
+			var got: Vector2i = city.bite(end, wide, power() * (0.4 + 0.12 * up("tail")), 0.9, 0.15)
+			if up("leech"):
+				mend((got.x - got.y) * 0.4)
+			strike(end, wide, power())
 	spikes_cd -= dt
 	if up("spikes") > 0 and spikes_cd <= 0:
 		spikes_cd = 0.12
 		for i in range(1, segs.size() - 1, 2):
 			if map.sand or segs[i].y < line_at(segs[i].x):
-				city.bite(segs[i], 15.0 * size(), power() * 0.25 * up("spikes"), 0.7, 0.3)
+				city.bite(segs[i], 15.0 * size(), power() * 0.16 * up("spikes"), 0.7, 0.3)
+			if up("saw"):
+				strike(segs[i], 20.0 * size(), power() * 0.5)
+				for f in foes.duplicate():
+					if f.p.distance_to(segs[i]) < 20.0 * size() + 12:
+						hurt(f, power() * 0.6)
 
 ## Бьёт всё подвижное, кроме людей: события и охотников.
 func strike(p: Vector2, r: float, d: float) -> void:
 	events.bite(p, r, d)
 	boss.bite(p, r, d)
+	deep.bite(p, r, d)
 	wrath.bite(p, r, d * ({"drill": 3.0}.get(form.kind, 1.0)) * (3.0 if form.path == "deep" else 1.0))
 
 func gain(n: float) -> void:
 	food += n
 	mass += n
 	mend(n * Tune.HEAL / (1.0 + level * Tune.HEAL_FADE) * (3.0 if up("feast") and hp < hp_max() * 0.34 else 1.0))
+	learn(n)
+	var was := stage
+	stage = stage_of(size())
+	if stage > was:
+		grown()
+
+## Опыт без корма: самородки, жители глубины и цели растят уровень, но не лечат и не толстят.
+func learn(n: float) -> void:
 	xp += n * (1.0 + 0.03 * den("xp"))
 	while xp >= need():
 		xp -= need()
@@ -955,18 +1068,16 @@ func gain(n: float) -> void:
 		mend(6)
 		rings.append({"p": pos, "l": 1.0, "r": 120.0 * size()})
 		snd.play("grow")
-	var was := stage
-	stage = stage_of(size())
-	if stage > was:
-		slow = 0.5
-		shake = 16
-		rings.append({"p": pos, "l": 1.0, "r": 300.0})
-		rings.append({"p": pos, "l": 1.4, "r": 420.0})
-		snd.play("bigboom")
-		snd.play("grow")
-		hud.flash(Tune.NAMES[stage] + "!")
-		if up("roar"):
-			later.append({"t": clock, "p": pos, "r": 300.0, "d": power() * 3})
+
+## Новый размер.
+func grown() -> void:
+	slow = 0.5
+	shake = 16
+	rings.append({"p": pos, "l": 1.0, "r": 300.0})
+	rings.append({"p": pos, "l": 1.4, "r": 420.0})
+	snd.play("bigboom")
+	snd.play("grow")
+	hud.flash(Tune.NAMES[stage] + "!")
 
 ## Проглотил целое: корм с надбавкой за серию, рывок возвращается.
 func swallow(p: Vector2, n: float, col: Color) -> void:
@@ -984,14 +1095,14 @@ func swallow(p: Vector2, n: float, col: Color) -> void:
 
 ## Чем дольше летишь, тем труднее вернуть рывок: рано или поздно придётся нырнуть.
 func meals_need() -> int:
-	return ceili((Tune.MEALS[stage] + Tune.TIRED * leaps) * (0.5 if form.kind == "gullet" else 1.0))
+	return ceili((Tune.MEALS[stage] + Tune.TIRED * leaps) * (1.0 - 0.07 * up("leap")) * (0.5 if form.kind == "gullet" else 1.0))
 
 func combo_k() -> float:
-	return minf(1.5 + 0.25 * up("combo"), 1.0 + combo * 0.01 * (1 + 0.5 * up("combo")))
+	return minf(1.5 + 0.75 * up("combo"), 1.0 + combo * 0.01 * (1 + 1.5 * up("combo")))
 
-## Насколько сытнее еда: город и Вкус.
+## Насколько сытнее еда: город и Гурман.
 func tasty() -> float:
-	return map.food * (1.0 + 0.1 * up("taste"))
+	return map.food * (1.0 + 0.3 * up("taste"))
 
 func end_combo() -> void:
 	if combo >= 8:
@@ -1030,10 +1141,10 @@ func drop_bombs(dt: float) -> void:
 	bomb_cd -= dt
 	if up("bombs") == 0 or bomb_cd > 0 or segs.is_empty():
 		return
-	bomb_cd = 0.5
+	bomb_cd = 0.25 if up("carpet") else 1.5 if up("huge") else 0.5
 	var from: Vector2 = segs[mini(3, segs.size() - 1)]
 	if from.y < line_at(from.x) - 20:
-		shots.append({"p": from, "v": Vector2(vel.x * 0.3, 60), "l": 4.0, "d": power() * 1.4, "mine": true, "boom": 40.0 * sqrt(size()), "g": 700.0})
+		shots.append({"p": from, "v": Vector2(vel.x * 0.3, 60), "l": 4.0, "d": power() * (0.8 + 0.3 * up("bombs")) * (3.5 if up("huge") else 1.0), "mine": true, "boom": (95.0 if up("huge") else 40.0) * sqrt(size()), "g": 700.0})
 
 func chip(x: float, y: float, kind: int) -> void:
 	burst(Vector2(x, y), 2, map.walls[kind], 200)
@@ -1163,7 +1274,12 @@ func wound(d: float, p: Vector2, by := "") -> void:
 		return
 	if up("rage"):
 		rage = 3.0
-	d *= wrath.hard() * (1.0 - 0.15 * up("armor")) * (1.0 - 0.02 * den("dodge"))
+	if up("quill") and quill_cd <= 0:
+		quill_cd = 1.0
+		later.append({"t": clock + 0.05, "p": pos, "r": 130.0 * sqrt(size()), "d": power() * 1.8})
+	if form.kind == "drill" and not air:
+		d *= Tune.SKIN
+	d *= wrath.hard() * (1.0 - 0.09 * up("armor")) * (1.0 - 0.02 * den("dodge"))
 	hp -= d
 	hurt_by = by
 	rec.hurt(by, d)
@@ -1174,11 +1290,30 @@ func wound(d: float, p: Vector2, by := "") -> void:
 	hud.pulse()
 	snd.play("hurt")
 
+## Рёв: раз в несколько секунд волна вокруг головы.
+func step_roar(dt: float) -> void:
+	quill_cd -= dt
+	roar_cd -= dt
+	if up("roar") == 0 or roar_cd > 0:
+		return
+	roar_cd = 9.0 - up("roar")
+	var r: float = (110.0 + 18.0 * up("roar")) * sqrt(size())
+	smash(pos, r, power() * 1.5)
+	if up("echo"):
+		for i in [1, 2]:
+			later.append({"t": clock + 0.25 * i, "p": pos, "r": r * (1.0 + 0.4 * i), "d": power()})
+	if up("fear"):
+		rings.append({"p": pos, "l": 1.4, "r": r * 2.0})
+		shots = shots.filter(func(b): return b.mine or b.p.distance_to(pos) > r * 2.0)
+		for f in foes:
+			if f.p.distance_to(pos) < r * 2.0:
+				f.cd = maxf(f.cd, 3.0)
+
 func step_guns(dt: float) -> void:
 	gun_cd -= dt
 	if up("guns") == 0 or gun_cd > 0:
 		return
-	gun_cd = 0.55 * pow(0.8, up("rate"))
+	gun_cd = 0.6 * pow(0.9, up("guns"))
 	rocket_cd -= gun_cd
 	if up("rockets") and rocket_cd <= 0:
 		rocket_cd = 1.5
@@ -1234,7 +1369,11 @@ func _unhandled_key_input(e: InputEvent) -> void:
 	elif resting:
 		if e.keycode in [KEY_ENTER, KEY_KP_ENTER]:
 			hud.recap.press()
-	elif choosing and e.keycode in [KEY_1, KEY_2, KEY_3]:
+	elif choosing and not running and e.keycode == KEY_ESCAPE:
+		choosing = false
+		offer = []
+		hud.show_choice()
+	elif choosing and e.keycode in [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5]:
 		take(e.keycode - KEY_1)
 	elif choosing and e.keycode == KEY_R:
 		swap()
@@ -1287,15 +1426,17 @@ func seg_art(i: int) -> String:
 	if up("guns") > 0 and i % 2 == 0 and i < up("guns") * 4:
 		return "seg_gun"
 	var own := ["seg_living"]
-	for k in ["teeth", "speed", "belly", "armor", "spikes", "leap", "bombs", "skin", "rockets", "acid"]:
-		if up(k) > 0:
-			own.append(Tune.UPS[k].art)
+	for k in perks:
+		var art: String = Tune.organ(k).art
+		if art.begins_with("seg_") and not own.has(art) and art != "seg_gun":
+			own.append(art)
 	return own[i % own.size()]
 
 func _draw() -> void:
 	var vs := get_viewport_rect().size / cam.zoom.x
 	var x0 := cam.position.x - vs.x / 2
 	var x1 := cam.position.x + vs.x / 2
+	deep.draw(x0, x1)
 	vents.draw(self, x0, x1)
 	city.draw(self, x0, x1)
 	draw_shield()
@@ -1315,6 +1456,7 @@ func _draw() -> void:
 	boss.draw()
 	form.draw()
 	draw_worm()
+	tide.draw()
 	for b in shots:
 		if b.has("boom"):
 			draw_circle(b.p, 9, Color("#191b32"))
@@ -1375,7 +1517,7 @@ func draw_worm() -> void:
 		else:
 			part(seg_art(i), p, 43 * s, a, false, Color.WHITE, flip, 23 * s)
 	var bob := 1.0 + 0.06 * sin(now * 26) if running and combo > 0 else 1.0
-	part(form.head(), pos + Vector2.from_angle(ang) * 6 * s, 62 * s * bob, ang, false, Color(1.0, 0.7, 0.8) if safe > 0.1 or rage > 0 else Color.WHITE, Vector2(1, -1.0 if cos(ang) < 0 else 1.0))
+	part(form.head(), pos + Vector2.from_angle(ang) * 6 * s, 62 * s * bob, ang, false, Color(1.0, 0.7, 0.8) if safe > 0.1 or rage > 0 else Color(1.5, 1.15, 0.7) if heat > 0 else Color.WHITE, Vector2(1, -1.0 if cos(ang) < 0 else 1.0))
 	if running:
 		form.draw_marks()
 	if shell and running:

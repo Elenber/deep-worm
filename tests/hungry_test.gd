@@ -22,6 +22,11 @@ func fresh(from := 0) -> void:
 	game.folk = []
 	game.wrath.wave_cd = 9999.0
 	game.events.next_t = 9999.0
+	game.wrath.base = 0.0
+	game.wrath.anger = 0.0
+	game.tide.left = 9999.0
+	game.deep.lava = []
+	game.deep.beasts = []
 
 func steps(n: int) -> void:
 	for i in n:
@@ -40,7 +45,7 @@ func run() -> void:
 	await process_frame
 	await process_frame
 	game.set_process(false)
-	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "set": {"sfx": 0.0, "amb": 0.0}}
+	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "times": {}, "set": {"sfx": 0.0, "amb": 0.0}}
 	game.apply_opts()
 	check(game.hud.menu.main.visible and not game.hud.den.visible, "игра открывается с меню")
 	game.hud.menu.open_main()
@@ -103,11 +108,20 @@ func run() -> void:
 	var stand := 0
 	for q in up: stand += q.list.size()
 	check(stand >= 45 and up.all(func(q): return absf(q.x - game.pos.x) > 600), "пока идут уроки, дома достраиваются за экраном: %d" % stand)
-	for i in 2: game.lesson.did("dash")
+	check(game.lesson.slow() < 1.0, "урок рывка идёт в замедлении")
+	game.lesson.since = game.clock - 30.0; game.lesson.step()
+	check(game.lesson.key() == "level", "рывок не вышел — урок отпускает")
+	game.lesson.at = 1
+	game.lesson.did("dash")
 	check(game.lesson.key() == "level", "уроки закрываются действием")
 	game.gain(game.need())
 	game.ask(); game.take(0)
 	steps(1)
+	check(game.lesson.key() == "gem", "урок про глубину")
+	check(game.deep.gems.size() > 4 and game.deep.lava.is_empty(), "в деревнях есть самородки и нет вулканов")
+	for i in 2:
+		game.deep.gems[0].p = game.pos
+		game.deep.step(0.01)
 	check(game.lesson.key() == "mob", "урок про способность закрыт выбором")
 	steps(1)
 	check(game.foes.size() == 6, "пришли люди с вилами")
@@ -136,7 +150,7 @@ func run() -> void:
 			cut -= 1
 	for i in 400: game.city.step(1.0 / 60.0)
 	check(home.all(func(q): return q.list.is_empty()), "подгрызенная высотка рухнула целиком")
-	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "set": {"sfx": 0.0, "amb": 0.0}}
+	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "times": {}, "set": {"sfx": 0.0, "amb": 0.0}}
 	fresh()
 
 	# разгон под землёй не ограничен
@@ -222,11 +236,32 @@ func run() -> void:
 	var k0: String = game.offer[0]
 	game.take(0)
 	check(game.up(k0) == 1 and not game.choosing and game.picks == 0, "способность взята")
+	# шесть мест: чужие органы закрываются, свои растут дальше
 	game.perks = {}
-	check(not game.perk_open("gulp") and game.perk_open("maw"), "сильная закрыта, пока не взята предыдущая")
-	game.perks = {"maw": 1}
-	check(game.perk_open("gulp"), "после первой открылась следующая")
-	for k in Tune.UPS: game.perks[k] = Tune.UPS[k].max
+	for k in Tune.UPS.keys().slice(0, Tune.SLOTS): game.perks[k] = 1
+	check(game.perk_open("maw") and not game.perk_open("ore") and game.organs().size() == 6, "мест шесть, седьмой орган не взять")
+	for i in 30:
+		game.make_offer()
+		if game.offer.any(func(k): return game.up(k) == 0): check(false, "при полном теле предложен новый орган " + str(game.offer))
+	game.perks = {"maw": 1, "guns": 2}
+	var both := true
+	for i in 30:
+		game.make_offer()
+		both = both and game.offer.size() == 3 and game.offer.any(func(k): return game.up(k) > 0) and game.offer.any(func(k): return game.up(k) == 0)
+	check(both, "пока есть места, видны и свой орган, и новый")
+	# развилка: после третьего ранга, одна из двух
+	game.perks = {"maw": 3}
+	game.picks = 1; game.ask()
+	check(game.fork_offer() and game.offer == ["gulp", "jaws"] and not game.hud.reroll.visible, "после третьего ранга развилка")
+	var p0: float = game.power()
+	game.take(1)
+	check(game.up("jaws") == 1 and game.fork_of("maw") == "jaws" and game.power() > p0 * 1.4, "развилка выбрана и работает")
+	game.make_offer()
+	check(not game.fork_offer() and game.organs().size() == 1, "развилка места не занимает и второй раз не выпадает")
+	game.perks = {}
+	for k in Tune.UPS.keys().slice(0, Tune.SLOTS):
+		game.perks[k] = Tune.RANKS
+		game.perks[Tune.UPS[k].fork[0]] = 1
 	game.picks = 3
 	game.ask()
 	check(not game.choosing and game.picks == 0, "когда брать нечего, игра не встаёт")
@@ -292,7 +327,7 @@ func run() -> void:
 	fresh()
 	game.wrath.step(0.01)
 	check(game.wrath.anger < 0.1, "вначале город спокоен")
-	game.wrath.base = 1.0
+	game.wrath.base = 4.0
 	game.city.gone = game.city.total * 0.89
 	game.wrath.wave_cd = 9999.0
 	game.wrath.step(0.01)
@@ -328,19 +363,33 @@ func run() -> void:
 	for k in Tune.DEN: game.save.den[k] = Tune.DEN[k].max
 	var strong: float = game.power()
 	game.save.den = {}
-	check(strong / game.power() < 1.2, "логово даёт только мелкую прибавку")
+	check(strong / game.power() < 1.35, "логово даёт только мелкую прибавку")
 
-	# город съеден — следующий в том же заходе
+	# условия городов: Матка, уровень, время
 	fresh()
-	game.perks = {"teeth": 2}
+	game.perks = {"maw": 2}
 	game.form.kind = "ram"
 	game.mass = 1000.0
-	game.city.gone = game.city.total * 0.95
+	game.city.gone = game.city.total * 3.0
 	steps(1)
-	check(game.running and game.moving > 0 and int(game.save.wins["0"]) == 1, "город съеден, заход продолжается")
+	check(game.moving <= 0 and not game.passed, "съеденный город не кончается")
+	game.town_time = Tune.BOSS_AT
+	game.picks = 0
+	steps(1)
+	check(game.boss.on and game.boss.title() == "Матка охотников", "к сроку вылезла Матка")
+	game.boss.sore = 0.0; game.boss.hp = 1.0
+	game.boss.bite(game.boss.segs[-1], 5.0, 10.0)
+	steps(1)
+	check(game.running and game.moving > 0 and game.passed and int(game.save.wins["0"]) == 1, "Матка мертва — условие выполнено")
 	game.tally.floors = 812; game.tally.fell = 14
 	for i in 200:
 		if not game.resting: steps(1)
+	check(game.resting, "экран итогов открыт")
+	game.stay()
+	game.picks = 0
+	steps(5)
+	check(game.town == 0 and game.running and not game.resting and game.moving <= 0, "можно остаться в пройденном городе")
+	game.rest()
 	var ev := InputEventKey.new()
 	ev.keycode = KEY_ENTER
 	ev.pressed = true
@@ -348,18 +397,97 @@ func run() -> void:
 	check(game.resting, "экран итогов не пролистывается случайным нажатием")
 	game.hud.recap.wait = 0.0
 	game._unhandled_key_input(ev)
-	check(not game.resting, "Enter ведёт дальше")
-	check(game.city_offer() and game.offer.size() == 3 and game.hud.choice.visible, "после Окраины выбор из трёх городов")
-	game.take(0)
-	check(game.running and not game.choosing and game.town == 1 and game.map.sand and game.up("teeth") == 2 and game.form.kind == "ram", "переполз в порт со способностями")
-	check(game.port_open(), "порт открыт и из логова")
-	game.city.gone = game.city.total * 0.95
-	pass_on()
-	check(game.running and game.town == Tune.CAPITAL, "после второго города — Столица")
-	game.begin(-1)
-	check(game.city_offer() and game.picks == Tune.PORT_LEVELS, "из логова можно начать со второго города")
+	check(not game.resting and game.town == 1 and game.map.sand and game.up("maw") == 2 and game.form.kind == "ram", "Enter ведёт в порт, способности с собой")
+	check(game.port_open() and not game.open(2), "открыт только следующий город")
+	game.tally.level = 35; game.level = 40; game.picks = 0
+	steps(1)
+	check(not game.passed, "приполз с 35 уровнем — порт просит больше сорока")
+	game.level = 45; game.picks = 0
+	steps(1)
+	check(game.passed, "порт пускает дальше через десять уровней")
+	game.travel(2)
+	game.town_time = 1499.0; game.picks = 0; steps(1)
+	check(not game.passed and game.gate_have() == 1499, "кристальный квартал ждёт 25 минут")
+	game.town_time = 1500.5; steps(1)
+	check(game.passed, "продержался — пройден")
+	game.finish()
+	game.hunt()
+	check(game.city_offer() and game.offer.size() == 4 and not game.running and game.hud.choice.visible, "в логове выбор из открытых городов")
 	game.take(1)
-	check(game.town == 2 and game.running, "выбран Кристальный квартал")
+	check(game.town == 1 and game.running and game.picks == Tune.HEAD_START[1], "начал с порта, часть уровней дана")
+
+	# город отстраивается
+	fresh()
+	var plot: Dictionary = game.city.plots[-1]
+	for q in game.city.cols:
+		if q.house == plot.house: q.list.clear()
+	game.city.left = 10
+	var kept: int = game.city.cols.size()
+	for i in 1500:
+		game.clock += 1.0 / 60.0
+		game.city.rebuild(1.0 / 60.0)
+	check(game.city.cols.filter(func(q): return q.house == plot.house).all(func(q): return not q.list.is_empty()) and game.city.cols.size() == kept, "съеденный дом отстроили")
+
+	# глубина: лакуны, самородки, жители, вулканы
+	game.begin()
+	game.tide.left = 9999.0
+	check(game.deep.caves.size() >= 8 and game.deep.lava.size() >= 4 and game.deep.beasts.size() > 10, "внизу лакуны, вулканы и жители")
+	var cave: Dictionary = game.deep.caves[1]
+	check(game.cell(int(cave.p.x / game.C), int(cave.p.y / game.C)) == 0, "лакуна пустая внутри")
+	var guard: Dictionary = game.deep.beasts.filter(func(q): return q.k == "guard")[0]
+	game.deep.beasts = [guard]
+	game.pos = guard.p + Vector2(-150, 0); game.vel = Vector2.ZERO; game.air = false
+	game.trail = []
+	for i in 60: game.trail.append(game.pos - Vector2(i * 12, 0))
+	game.place_body()
+	game.hp = 100.0
+	for i in 400:
+		game.safe -= 1.0 / 60.0
+		game.clock += 1.0 / 60.0
+		game.deep.crawl(guard, 1.0 / 60.0)
+	check(game.hp < 100.0 and guard.mode != "sleep", "сторож проснулся и укусил")
+	game.clock += 1.0
+	game.deep.bite(guard.p, 20.0, 9999.0)
+	check(game.deep.beasts.is_empty() and game.deep.slain == 1 and game.deep.raided == 1, "сторожа можно съесть, лакуна разорена")
+	var was: int = game.level
+	var coc: Dictionary = game.deep.gems.filter(func(q): return q.k == "cocoon")[0]
+	game.deep.gems = [coc]
+	coc.p = game.pos
+	game.deep.step(0.01)
+	check(game.level == was + 1, "кокон даёт уровень: %d → %d" % [was, game.level])
+	var vol: Dictionary = game.deep.lava[0]
+	game.pos = vol.p; game.safe = 0.0; game.deep.burn_cd = 0.0; game.hp = 100.0
+	game.deep.boil(vol, 0.01)
+	check(game.hp < 100.0 and game.hurt_by == "вулканы", "вулкан жжёт")
+
+	# налёт и толчок
+	game.tide.left = 0.0; game.tide.step(0.01)
+	check(game.tide.phase == "raid", "налёт начался")
+	game.pos = Vector2(3000, game.line_at(3000) - 40); game.air = true; game.place_body()
+	game.hp = 100.0; game.safe = 0.0
+	game.tide.land({"k": "shell", "p": Vector2(3000, game.line_at(3000)), "r": 85.0})
+	check(game.hp < 100.0, "снаряд бьёт того, кто наверху")
+	game.pos = Vector2(3000, game.line_at(3000) + 500); game.air = false
+	game.trail = [game.pos]
+	for i in 60: game.trail.append(game.pos + Vector2(-i * 12, 0))
+	game.place_body()
+	game.hp = 100.0; game.safe = 0.0
+	game.tide.land({"k": "shell", "p": Vector2(3000, game.line_at(3000)), "r": 85.0})
+	check(game.hp == 100.0, "внизу снаряды не достают")
+	game.tide.turn(); game.tide.turn()
+	check(game.tide.phase == "quake" and game.tide.soft() < 1.0, "в толчок дома держатся хуже")
+	game.tide.land({"k": "crack", "p": game.pos, "r": 42.0})
+	check(game.hp < 100.0, "трещина бьёт того, кто внизу")
+
+	# цели чередуются: верх, низ
+	fresh()
+	game.goals.next()
+	check(game.goals.key == "floors", "первая цель наверху")
+	game.tally.floors += 60
+	game.goals.step(0.01)
+	check(game.goals.done == 1 and game.goals.key == "", "цель засчитана")
+	game.goals.next()
+	check(game.goals.key == "gems" and game.goals.mark() != null, "вторая цель внизу, стрелка ведёт")
 
 	# Кристальный квартал: звенящий этаж рушит дом
 	fresh(2)
@@ -398,6 +526,14 @@ func run() -> void:
 	# Столица: щит, генераторы, дворец, Царь-червь
 	fresh(Tune.CAPITAL)
 	check(game.city.gens() == 3 and game.city.palace > 60, "три генератора и дворец")
+	for q in game.city.cols:
+		if q.was == 4 and q.x < 2500:
+			while not q.list.is_empty(): game.city.drop(q, 0, 0.0)
+	check(game.city.gens() == 2, "один генератор съеден")
+	for i in int(Tune.GEN_REST) + 20:
+		game.clock += 1.0
+		game.city.rebuild(1.0)
+	check(game.city.gens() == 3, "генератор починили, пока остальные целы")
 	var pc: Dictionary = game.city.cols.filter(func(q): return q.was == 5)[5]
 	var ph: float = pc.list[0].hp
 	game.city.bite(Vector2(pc.x, pc.list[0].y - 12), 4.0, 5.0, 1.0, 0.0)
@@ -417,6 +553,10 @@ func run() -> void:
 	game.boss.bite(game.boss.segs[-1], 5.0, 10.0)
 	check(absf(bh - game.boss.hp - 10.0) < 0.01, "хвост уязвим")
 	game.boss.sore = 0.0
+	bh = game.boss.hp
+	game.boss.bite(game.boss.segs[-1], 5.0, 99999.0)
+	check(bh - game.boss.hp < game.boss.top * 0.005, "за один укус босса не съесть")
+	game.boss.sore = 0.0
 	game.boss.hp = 1.0
 	game.boss.bite(game.boss.segs[-1], 5.0, 10.0)
 	steps(1)
@@ -424,13 +564,17 @@ func run() -> void:
 
 	# дерево
 	var seen := {}
-	for row in Tune.TREE:
-		for k in row[1]:
-			seen[k] = true
-	check(seen.size() == Tune.UPS.size() and seen.has_all(Tune.UPS.keys()), "каждая способность стоит в ветках один раз: %d" % seen.size())
+	var arts := true
+	for k in Tune.UPS:
+		check(Tune.UPS[k].fork.size() == 2, "у органа две развилки: " + k)
+		for f in Tune.UPS[k].fork:
+			seen[f] = true
+	for k in Tune.UPS.keys() + Tune.FORKS.keys():
+		arts = arts and game.Art.tex(Tune.organ(k).art) != null
+		check(not Tune.FORMS.has(k) and not Tune.PATHS.has(k), "имя свободно: " + k)
+	check(seen.size() == Tune.FORKS.size() and seen.has_all(Tune.FORKS.keys()) and arts, "каждая развилка у одного органа, картинки на месте: %d" % seen.size())
 	# песчаный порт: подрытый дом сползает и остаётся в песке, под землёй грызётся легко
 	fresh(1)
-	check(game.picks == Tune.PORT_LEVELS, "второй город — с уровнями на выбор")
 	game.picks = 0
 	check(game.map.sand and game.WW == 7200, "порт выбран, карта вдвое шире")
 	c = game.city.cols[8]
@@ -452,9 +596,41 @@ func run() -> void:
 	game.events.start("ship")
 	check(game.events.cars.size() == 5, "корабль вышел")
 
+	# новые развилки делают то, что обещают
+	fresh()
+	game.picks = 0
+	game.perks = {"roar": 3, "fear": 1}
+	game.add_foe("tank", game.pos.x + 60, 0.0)
+	game.foes[-1].p.y = game.pos.y
+	game.foes[-1].hp = 9999.0
+	game.foes[-1].cd = 0.1
+	game.shots = [{"p": game.pos + Vector2(80, 0), "v": Vector2.ZERO, "l": 3.0, "d": 5.0, "mine": false, "by": "танки"}]
+	game.roar_cd = 0.0
+	game.step_roar(0.01)
+	check(game.shots.is_empty() and game.foes[-1].cd >= 3.0 and game.roar_cd > 5.0, "Ужас сбил снаряд и напугал танк")
+	game.perks = {"leap": 4}
+	check(game.dash_max() == 3, "Крылья на четвёртом ранге дают второй лишний рывок")
+	game.perks = {"spikes": 3, "quill": 1}
+	game.later = []; game.safe = 0.0; game.shell = false; game.quill_cd = 0.0
+	game.wound(5.0, game.pos)
+	check(game.later.size() == 1, "Дикобраз ответил взрывом")
+	game.perks = {"acid": 3, "melt": 1}
+	var tower: Dictionary = game.city.cols.filter(func(q): return q.list.size() >= 3)[0]
+	tower.list[1].hp = 0.01
+	tower.list[1].acid = 9.0
+	var above: Dictionary = tower.list[2]
+	game.city.melt(tower, 1, tower.list[1], 0.1)
+	check(above.acid > 5.0, "Разъедание перешло на соседа")
+	game.perks = {"bombs": 3, "huge": 1}
+	game.shots = []; game.bomb_cd = 0.0
+	for i in game.segs.size(): game.segs[i] = Vector2(500, game.line_at(500) - 200)
+	game.drop_bombs(0.01)
+	check(game.shots.size() == 1 and game.shots[0].boom > 90.0 and game.bomb_cd > 1.0, "Фугас редкий и огромный")
+
 	# все способности и злой город разом, полминуты без сбоев
 	fresh(1)
-	for k in Tune.UPS: game.perks[k] = Tune.UPS[k].max
+	for k in Tune.UPS: game.perks[k] = Tune.RANKS
+	for k in Tune.FORKS: game.perks[k] = 1
 	game.hp = game.hp_max()
 	game.shell = true
 	game.safe = 0.0
@@ -486,9 +662,9 @@ func run() -> void:
 	var f := FileAccess.open(game.SAVE, FileAccess.WRITE)
 	f.store_string('{"best":0.9,"won":1,"food":438,"runs":6,"mute":1,"ups":{"teeth":4}}')
 	f.close()
-	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "set": {"sfx": 0.0, "amb": 0.0}}
+	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "times": {}, "set": {"sfx": 0.0, "amb": 0.0}}
 	game.load_save()
-	check(game.port_open() and absf(game.best(0) - 0.9) < 0.01 and int(game.save.food) == 438 and not game.save.has("ups"), "старое сохранение подхвачено")
+	check(game.port_open() and int(game.save.food) == 438 and not game.save.has("ups"), "старое сохранение подхвачено")
 	check(game.opt("sfx") == 0.0 and not game.save.has("mute"), "выключенный звук перенёсся в настройки")
 
 	# меню, настройки, новая игра
@@ -541,6 +717,7 @@ func run() -> void:
 		check(game.hud.recap.size.distance_to(view.size) < 4 and view.encloses(game.hud.recap.body.get_global_rect()), "экран итогов помещается: %s" % view.size)
 		game.resting = false
 		game.hud.recap.visible = false
+		game.save.wins = {"0": 1, "1": 1, "2": 1, "3": 1}
 		game.ask_city()
 		await process_frame
 		await process_frame

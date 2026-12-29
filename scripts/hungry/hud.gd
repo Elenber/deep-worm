@@ -23,7 +23,6 @@ var result: Label
 var purse: Label
 var how: Label
 var den_box: HBoxContainer
-var port: Button
 var choice: Control
 var choice_row: HBoxContainer
 var choice_title: Label
@@ -90,9 +89,6 @@ func setup(game) -> void:
 	go.custom_minimum_size = Vector2(300, 60)
 	go.pressed.connect(func(): g.hunt())
 	row.add_child(go)
-	port = button("Сразу во второй город", 17)
-	port.pressed.connect(func(): g.begin(-1))
-	row.add_child(port)
 	var home := button("Меню", 17)
 	home.pressed.connect(func(): menu.open_main())
 	row.add_child(home)
@@ -108,6 +104,7 @@ func setup(game) -> void:
 	choice_title = text("", 34, ACC)
 	cc.add_child(choice_title)
 	choice_row = HBoxContainer.new()
+	choice_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	choice_row.add_theme_constant_override("separation", 18)
 	cc.add_child(choice_row)
 	reroll = button("", 16)
@@ -271,30 +268,39 @@ func show_choice() -> void:
 		c.queue_free()
 	if not g.choosing:
 		return
-	choice_t = 0.9 if g.form_offer() else 0.45
+	var fork: bool = g.fork_offer()
+	choice_t = 0.9 if g.form_offer() or fork else 0.45
 	var trip: bool = g.city_offer()
-	var big: bool = g.form_offer() or trip
-	choice_title.text = "Куда ползём?" if trip else ("Выбери форму" if g.form.kind == "" else "%s: как расти дальше?" % Tune.FORMS[g.form.kind].n) if big else "Уровень %d" % (g.level - g.picks + 1)
+	var big: bool = g.form_offer() or trip or fork
+	var full: int = g.organs().size()
+	choice_title.text = "Куда ползём?" if trip else "%s: одно из двух, навсегда" % Tune.UPS[parent_of(g.offer[0])].n if fork else ("Выбери форму" if g.form.kind == "" else "%s: как расти дальше?" % Tune.FORMS[g.form.kind].n) if big else "Уровень %d · органы %d из %d" % [g.level - g.picks + 1, full, Tune.SLOTS]
 	for i in g.offer.size():
 		var k: String = g.offer[i]
 		var town: int = int(k.trim_prefix("city")) if trip else 0
-		var u: Dictionary = Tune.CITIES[town] if trip else g.form.info(k) if big else Tune.UPS[k]
+		var u: Dictionary = Tune.CITIES[town] if trip else Tune.FORKS[k] if fork else g.form.info(k) if big else Tune.UPS[k]
 		var b := button("", 16)
-		b.custom_minimum_size = Vector2(300, 340) if big else Vector2(290, 270)
+		b.custom_minimum_size = Vector2(230 if g.offer.size() > 3 else 300, 340) if big else Vector2(290, 270)
 		b.focus_mode = Control.FOCUS_NONE
-		if big or u.has("new"):
+		var lvl: int = g.up(k)
+		var fresh := not big and lvl == 0
+		if big or fresh:
 			b.add_theme_stylebox_override("normal", style(Color("#2d3258"), Color("#ffd58a")))
 		b.pressed.connect(func(): if choice_t <= 0: g.take(i))
 		var v := column(b)
 		v.add_child(postcard(town) if trip else picture(u.art, 120 if big else 84))
-		v.add_child(text(u.n, 24, INK))
-		v.add_child(plain(u.rule if trip else u.d, 17 if trip else 18))
-		var lvl: int = g.up(k)
-		v.add_child(text(u.where if big else "новая способность" if u.has("new") else "●".repeat(lvl) + "○".repeat(u.max - lvl), 16, Color("#ffd58a") if big or u.has("new") else ACC))
+		v.add_child(text(u.n, 18 if trip and g.offer.size() > 3 else 24, INK))
+		v.add_child(plain(u.rule if trip else u.d if big or fresh else u.r[0].to_upper() + u.r.substr(1) + "." + (" Дальше развилка." if lvl == Tune.FORK_AT - 1 else ""), 17 if trip else 18))
+		v.add_child(text(u.gate.t if trip and u.has("gate") else "Убей Царь-червя" if trip else u.where if big else ("новый орган: последнее место" if full == Tune.SLOTS - 1 else "новый орган") if fresh else "●".repeat(lvl) + "○".repeat(Tune.RANKS - lvl), 16, Color("#ffd58a") if big or fresh else ACC))
 		v.add_child(text(str(i + 1), 15, DIM))
 		choice_row.add_child(b)
 	reroll.visible = g.swaps > 0 and not big
 	reroll.text = "Другие три (R): осталось %d" % g.swaps
+
+func parent_of(f: String) -> String:
+	for k in Tune.UPS:
+		if Tune.UPS[k].fork.has(f):
+			return k
+	return ""
 
 ## Открытка города: небо, дома и земля его цветами.
 func postcard(i: int) -> Control:
@@ -349,14 +355,13 @@ func show_den() -> void:
 	den_box.visible = not fresh
 	purse.visible = not fresh
 	result.visible = not fresh
-	port.visible = g.port_open()
 	title.text = "Логово"
 	go.text = "На охоту"
 	if not fresh:
 		result.text = towns()
 		if g.clock > 0:
 			title.text = "Столица съедена!" if g.won_now else ("Тебя добили %s" % g.hurt_by if g.hurt_by != "" and g.hp <= 0 else "Заход окончен")
-			var bits: Array = [g.goal_text(), "время %d:%02d" % [int(g.clock) / 60, int(g.clock) % 60], "уровень %d" % g.level, Tune.NAMES[g.stage]]
+			var bits: Array = [g.map.n, "целей: %d" % g.goals.done, "время %d:%02d" % [int(g.clock) / 60, int(g.clock) % 60], "уровень %d" % g.level, Tune.NAMES[g.stage]]
 			if g.killed > 0:
 				bits.append("съедено охотников: %d" % g.killed)
 			if g.new_best:
@@ -367,13 +372,13 @@ func show_den() -> void:
 			go.text = "Ещё раз"
 	refresh()
 
-## Какие города уже съедены.
+## Какие города уже пройдены.
 func towns() -> String:
 	var bits: Array = []
 	for i in Tune.VILLAGE:
 		if int(g.save.wins.get(str(i), 0)) > 0:
 			bits.append(Tune.CITIES[i].n)
-	return "Съедено: " + ", ".join(bits) if not bits.is_empty() else "Окраина: лучший заход %d%%" % roundi(g.best(0) * 100)
+	return "Пройдено: " + ", ".join(bits) if not bits.is_empty() else "Окраина: лучший заход %d:%02d" % [int(g.best(0)) / 60, int(g.best(0)) % 60]
 
 func show_run() -> void:
 	recap.visible = false
@@ -440,13 +445,27 @@ func draw_bar() -> void:
 	bar.draw_rect(Rect2(x - 4, 48, wd + 8, 14), BG)
 	bar.draw_rect(Rect2(x, 51, wd * clampf(g.xp / g.need(), 0, 1), 8), Color("#ffd58a"))
 	put("Уровень %d · %s%s" % [g.level, Tune.NAMES[n], " · " + g.form.title() if g.form.kind != "" else ""], x, 82, wd, 17, INK)
+	var y := 106.0
+	var aim: String = g.goals.label()
+	if aim != "":
+		put(aim, x, y, wd, 19, ACC)
+		y += 25
+		var to = g.goals.mark()
+		if to != null:
+			arrow(to, ACC)
+	var storm: String = g.tide.label()
+	if storm != "":
+		put(storm, x, y, wd, 19, RED if g.tide.phase == "raid" else Color("#ff9f43"))
+		y += 25
+		edges(0.12 + 0.06 * sin(g.now * 5))
 	var ev: String = g.events.label()
 	if ev != "":
-		put(ev, x, 106, wd, 18, Color("#ffd58a"))
+		put(ev, x, y, wd, 17, Color("#ffd58a"))
+		y += 24
 	if g.boss.on:
-		bar.draw_rect(Rect2(x - 4, 116, wd + 8, 20), BG)
-		bar.draw_rect(Rect2(x, 120, wd * g.boss.hp / g.boss.top, 12), RED)
-		put("Царь-червь: бей в хвост", x, 154, wd, 17, INK)
+		bar.draw_rect(Rect2(x - 4, y - 12, wd + 8, 20), BG)
+		bar.draw_rect(Rect2(x, y - 8, wd * g.boss.hp / g.boss.top, 12), RED)
+		put(g.boss.title() + (": выдохся, грызи!" if g.boss.mode == "tired" else ": бей в хвост"), x, y + 26, wd, 17, INK)
 		arrow(g.boss.tail())
 	var at = g.events.mark()
 	if at != null:
@@ -473,15 +492,20 @@ func edges(a: float) -> void:
 		bar.draw_polygon(PackedVector2Array(q), PackedColorArray([on, on, no, no]))
 
 ## Событие за краем экрана: стрелка в его сторону.
-func arrow(at: Vector2) -> void:
+func arrow(at: Vector2, col := Color("#ffd58a")) -> void:
 	var p: Vector2 = (at - g.cam.position) * g.cam.zoom.x + bar.size / 2
 	if p.x > 30 and p.x < bar.size.x - 30:
+		if p.y > bar.size.y - 50:
+			# цель под нижним краем
+			var low := Vector2(p.x, bar.size.y - 74 + 5 * sin(g.now * 9))
+			for s in [18.0, 13.0]:
+				bar.draw_colored_polygon(PackedVector2Array([low + Vector2(0, s), low + Vector2(-s, -s * 0.7), low + Vector2(s, -s * 0.7)]), BG if s > 14 else col)
 		return
 	var dir := -1.0 if p.x < 30 else 1.0
 	var tip := Vector2(34 if dir < 0 else bar.size.x - 34, clampf(p.y, 130, bar.size.y - 80))
 	tip.x += dir * 5 * sin(g.now * 9)
 	for s in [18.0, 13.0]:
-		bar.draw_colored_polygon(PackedVector2Array([tip + Vector2(dir * s, 0), tip + Vector2(-dir * s * 0.7, -s), tip + Vector2(-dir * s * 0.7, s)]), BG if s > 14 else Color("#ffd58a"))
+		bar.draw_colored_polygon(PackedVector2Array([tip + Vector2(dir * s, 0), tip + Vector2(-dir * s * 0.7, -s), tip + Vector2(-dir * s * 0.7, s)]), BG if s > 14 else col)
 
 ## Злость города: пять огней, дальше число.
 func draw_anger() -> void:
@@ -496,21 +520,25 @@ func draw_anger() -> void:
 			bar.draw_circle(c, 8.5 * k, hot)
 	put("злость" if a < 5 else "злость ×%d" % int(a), 168, 66, 160, 15, RED if a >= 1 else DIM, HORIZONTAL_ALIGNMENT_LEFT)
 
-## Взятые способности столбцами слева.
+## Шесть мест под органы слева: ранг цифрой, у выбравшего развилку золотая рамка и её картинка.
 func draw_perks() -> void:
-	var i := 0
-	for k in g.perks:
-		var t := Art.tex(Tune.UPS[k].art)
-		var at := Vector2(22 + (i / 9) * 46, 86 + (i % 9) * 34)
+	var own: Array = g.organs()
+	for i in Tune.SLOTS:
+		var at := Vector2(22, 86 + i * 34)
 		var sz := Vector2(38, 28)
 		bar.draw_rect(Rect2(at, sz), Color(BG, 0.7))
+		var fork: String = g.fork_of(own[i]) if i < own.size() else ""
+		bar.draw_rect(Rect2(at, sz), Color("#ffd58a") if fork != "" else Color(EDGE, 0.8), false, 2.0)
+		if i >= own.size():
+			continue
+		var k: String = own[i]
+		var t := Art.tex(Tune.organ(fork if fork != "" else k).art)
 		if t:
 			var h: float = minf(24.0, 32.0 * t.get_height() / t.get_width())
 			var w: float = h * t.get_width() / t.get_height()
 			bar.draw_texture_rect(t, Rect2(at + (sz - Vector2(w, h)) / 2, Vector2(w, h)), false)
 		if g.up(k) > 1:
 			put(str(g.up(k)), at.x, at.y + 28, sz.x, 12, ACC, HORIZONTAL_ALIGNMENT_RIGHT)
-		i += 1
 
 ## Карта города одной полоской: что осталось, где червь, где событие.
 func draw_map(W: float) -> void:

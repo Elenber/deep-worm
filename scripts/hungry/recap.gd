@@ -57,30 +57,29 @@ func open() -> void:
 		shown.append(line(b, "Больнее всего", worst))
 	var fresh: Array = g.perks.keys().filter(func(k): return g.up(k) > t.perks.get(k, 0))
 	if not fresh.is_empty():
-		var l: Label = hud.text("Новые способности", 16, hud.DIM)
+		var l: Label = hud.text("Новое в теле", 16, hud.DIM)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.add_child(l)
 		var pics := HFlowContainer.new()
 		pics.add_theme_constant_override("h_separation", 6)
 		for k in fresh:
-			var pic: TextureRect = hud.picture(Tune.UPS[k].art, 34)
+			var pic: TextureRect = hud.picture(Tune.organ(k).art, 34)
 			pic.custom_minimum_size.x = 44
 			pic.mouse_filter = Control.MOUSE_FILTER_PASS
-			pic.tooltip_text = Tune.UPS[k].n
+			pic.tooltip_text = Tune.organ(k).n
 			pics.add_child(pic)
 		b.add_child(pics)
 		shown.append(pics)
 
 	var c := panel(row, "Дальше", 350)
 	var to: int = g.next_id()
-	if to >= 0:
-		c.add_child(hud.postcard(to))
-		c.add_child(hud.text(Tune.CITIES[to].n, 22, hud.INK))
-		c.add_child(note(Tune.CITIES[to].rule))
-	else:
-		c.add_child(note("Впереди три города. Куда ползти, выберешь сам: у каждого свои дома и свой подход к ним."))
+	c.add_child(hud.postcard(to))
+	c.add_child(hud.text(Tune.CITIES[to].n, 22, hud.INK))
+	c.add_child(note(Tune.CITIES[to].rule))
+	if Tune.CITIES[to].has("gate"):
+		c.add_child(hud.text("Вырасти до %d уровня" % g.gate_level(to, g.level) if Tune.CITIES[to].gate.k == "level" else Tune.CITIES[to].gate.t, 16, GOLD))
 	if g.town != Tune.VILLAGE:
-		c.add_child(note("Червь сбросит шкуру: станет меньше, но уровень и способности останутся. Здоровье +%d." % roundi(minf(g.hp_max() * 0.5, g.hp_max() - g.hp))))
+		c.add_child(note("Червь сбросит шкуру: станет меньше, но уровень и органы останутся. Здоровье +%d." % roundi(minf(g.hp_max() * 0.5, g.hp_max() - g.hp))))
 
 	var go: Button = hud.button("Дальше (Enter)", 24, true)
 	go.custom_minimum_size = Vector2(320, 58)
@@ -88,6 +87,12 @@ func open() -> void:
 	go.focus_mode = Control.FOCUS_NONE
 	go.pressed.connect(press)
 	body.add_child(go)
+	if g.town != Tune.VILLAGE:
+		var here: Button = hud.button("Остаться здесь", 17)
+		here.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		here.focus_mode = Control.FOCUS_NONE
+		here.pressed.connect(func(): if wait <= 0: g.stay())
+		body.add_child(here)
 	# строки появляются по одной
 	for i in shown.size():
 		var s: Control = shown[i]

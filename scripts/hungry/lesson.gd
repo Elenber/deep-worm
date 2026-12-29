@@ -3,17 +3,21 @@ extends RefCounted
 
 const STEPS := [
 	["dive", "Веди червя мышью. Держи левую кнопку под землёй, разгонись и вылети прямо под домом"],
-	["dash", "Рывок в воздухе: разгонись и вылети, отпусти левую кнопку и нажми снова"],
-	["level", "Ешь людей и дома: полоса под здоровьем даст уровень, а с ним способность на выбор"],
+	["dash", "Рывок в воздухе: вылети и щёлкни левой кнопкой, червь прыгнет к курсору"],
+	["level", "Ешь людей и дома: полоса под здоровьем даст уровень, а с ним орган на выбор"],
+	["gem", "Внизу тоже есть еда: спустись глубже и собери светящиеся самородки"],
 	["mob", "Люди взялись за вилы! Стреляют только по тому, что над землёй. Нырни и съешь их снизу"],
 	["rest", "Доедай деревни. Дальше город побольше"],
 ]
+
+const DASH_MAX := 25.0
 
 var g
 var at := 0
 var n := 0
 var on := false
 var called := false
+var since := 0.0         # когда начался урок: рывок не держит дольше DASH_MAX
 var last := 0.0          # вылеты считаем по одному, а не по этажам
 
 func _init(game) -> void:
@@ -25,6 +29,7 @@ func reset() -> void:
 	n = 0
 	called = false
 	last = 0.0
+	since = 0.0
 
 func key() -> String:
 	return STEPS[at][0] if on else ""
@@ -34,11 +39,11 @@ func text() -> String:
 	# рывок объясняем по тому, что игрок делает прямо сейчас
 	if key() == "dash" and g.air:
 		if g.dashes == 0:
-			return "Вот это рывок! Поешь в полёте или нырни, и он вернётся  (%d из 2)" % n
+			return ""
 		return "Отпусти кнопку!" if g.was_boost else "Теперь нажми: рывок к курсору!"
 	match key():
 		"dive": more = "  (%d из 3)" % n
-		"dash": more = "  (%d из 2)" % n
+		"gem": more = "  (%d из 2)" % n
 		"mob": more = "  (%d из 10)" % n
 	return STEPS[at][1] + more
 
@@ -53,13 +58,14 @@ func did(what: String) -> void:
 			return
 		last = g.clock
 	n += 1
-	if n >= {"dive": 3, "dash": 2, "mob": 10}[what]:
+	if n >= {"dive": 3, "dash": 1, "gem": 2, "mob": 10}[what]:
 		forward()
 
 func forward() -> void:
 	g.rec.note("lesson", {"k": key()})
 	at += 1
 	n = 0
+	since = g.clock
 	g.snd.play("unlock")
 
 ## Пока идут уроки, еда не кончается: новые дома встают там, где их не видно.
@@ -81,11 +87,17 @@ func restock() -> void:
 			g.add_folk(x + randf_range(-60, 140), false)
 		return
 
+## Урок рывка идёт в замедлении: есть время понять, что нажать.
+func slow() -> float:
+	return 0.4 if on and key() == "dash" and g.air and g.dashes > 0 else 1.0
+
 func step() -> void:
 	if not on:
 		return
 	if key() != "rest":
 		restock()
+	if key() == "dash" and g.clock - since > DASH_MAX:
+		forward()   # не вышло — подсказка ещё встретится
 	if key() == "level" and g.level > 1 and g.picks == 0:
 		forward()
 	if key() == "mob" and g.foes.is_empty():

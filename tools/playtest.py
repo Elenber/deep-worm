@@ -35,7 +35,11 @@ def lulls(ticks):
         b = next((q for q in ticks[i:] if q["t"] - a["t"] >= SLOW), None)
         if b is None or a["boss"] or b["boss"] or b["share"] >= b["goal"]:
             continue
-        if b["share"] - a["share"] < GAIN:
+        if b.get("need"):   # с 8-й сборки город не кончается: темп — это рост
+            slow = sum(q["food"] for q in ticks if a["t"] < q["t"] <= b["t"]) < 0.2 * b["need"]
+        else:
+            slow = b["share"] - a["share"] < GAIN
+        if slow:
             if bad and a["t"] <= bad[-1][1]:
                 bad[-1][1] = b["t"]
             else:
@@ -71,7 +75,8 @@ def report(rows):
             part = ticks[i:i + step]
             floors = [sum(q["floors"][k] for q in part) for k in range(6)]
             ate = ", ".join(f"{KIND[k]} {v}" for k, v in enumerate(floors) if v) or "ни одного этажа"
-            print(f"    мин {i // step + 1}: {part[-1]['share']:.0%}, корм {sum(q['food'] for q in part):.0f}, {ate}; в твёрдых стенах {sum(q['grind'] for q in part):.0f} с, рывков {sum(q['dash'] for q in part)}")
+            print(f"    мин {i // step + 1}: {part[-1]['share']:.0%}, корм {sum(q['food'] for q in part):.0f}, {ate}; в твёрдых стенах {sum(q['grind'] for q in part):.0f} с, рывков {sum(q['dash'] for q in part)}"
+                  + (f"; в глубине {sum(q['deep'] for q in part):.0f} с, самородков {sum(q['gems'] for q in part)}, жителей {sum(q['beasts'] for q in part)}" if "deep" in part[0] else ""))
         for a, b, grind, left in lulls(ticks):
             stay = ", ".join(f"{KIND[k]} {v}" for k, v in enumerate(left) if v)
             print(f"    ! темп просел {clock(a)}–{clock(b)}: в твёрдых стенах {grind:.0%} времени; стоят {stay}")
@@ -82,6 +87,11 @@ def report(rows):
             print(f"  СКУЧНО на {clock(r['t'])}: {names.get(r['town'])}, съедено {r['share']:.0%}, уровень {r['lvl']}")
         elif r["e"] == "lesson":
             print(f"  урок «{r['k']}» закрыт на {clock(r['t'])}")
+        elif r["e"] == "eaten":
+            print(f"  пройден: {names.get(r['town'])} на {clock(r['t'])}")
+    done = [f"{r['k']} {clock(r['t'])}" for r in rows if r["e"] == "goal"]
+    if done:
+        print("  цели: " + ", ".join(done))
     picks = [r for r in rows if r["e"] == "pick"]
     if picks:
         print("  выбирал: " + ", ".join(r["k"] for r in picks) + f"; думал в среднем {sum(r['sec'] for r in picks) / len(picks):.1f} с")

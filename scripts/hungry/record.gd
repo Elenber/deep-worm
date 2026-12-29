@@ -19,7 +19,7 @@ func on() -> bool:
 	return file != null
 
 func clear() -> void:
-	acc = {"floors": [0, 0, 0, 0, 0, 0], "hurt": {}, "air": 0.0, "grind": 0.0, "dash": 0, "food": g.food, "fps": 999.0}
+	acc = {"floors": [0, 0, 0, 0, 0, 0], "hurt": {}, "air": 0.0, "grind": 0.0, "dash": 0, "gems": 0, "beasts": 0, "deep": 0.0, "food": g.food, "fps": 999.0}
 
 func start(from: int) -> void:
 	file = null
@@ -61,6 +61,8 @@ func step(dt: float) -> void:
 		return
 	if g.air:
 		acc.air += dt
+	elif g.deep.depth() > 200:
+		acc.deep += dt
 	next -= dt
 	if next <= 0:
 		next = EVERY
@@ -73,9 +75,9 @@ func frame(dt: float) -> void:
 func snap() -> void:
 	if file == null:
 		return
-	note("tick", {"town": g.town, "tt": snappedf(g.town_time, 0.1), "share": snappedf(g.city.share(), 0.001), "goal": g.map.win, "hp": roundi(g.hp), "max": roundi(g.hp_max()),
+	note("tick", {"town": g.town, "tt": snappedf(g.town_time, 0.1), "share": snappedf(g.city.share(), 0.001), "goal": g.map.get("win", 99.0), "need": roundi(g.need()), "hp": roundi(g.hp), "max": roundi(g.hp_max()),
 		"lvl": g.level, "mass": roundi(g.mass), "stage": g.stage, "anger": snappedf(g.wrath.anger, 0.01), "x": roundi(g.pos.x), "food": snappedf(g.food - acc.food, 0.1),
-		"floors": acc.floors, "left": left(), "hurt": acc.hurt, "air": snappedf(acc.air, 0.1), "grind": snappedf(acc.grind, 0.1), "dash": acc.dash,
+		"floors": acc.floors, "left": left(), "hurt": acc.hurt, "air": snappedf(acc.air, 0.1), "grind": snappedf(acc.grind, 0.1), "dash": acc.dash, "gems": acc.gems, "beasts": acc.beasts, "deep": snappedf(acc.deep, 0.1), "tide": g.tide.phase,
 		"foes": g.foes.size(), "hunters": g.wrath.hunters.size(), "event": g.events.cur.get("k", ""), "boss": roundi(g.boss.hp) if g.boss.on else 0, "fps": roundi(acc.fps)})
 	clear()
 
@@ -98,7 +100,7 @@ func end(how: String) -> void:
 		return
 	snap()
 	note("end", {"how": how, "by": g.hurt_by if how == "death" else "", "town": g.town, "lvl": g.level, "hits": g.hits, "events": g.events.done, "killed": g.killed,
-		"form": g.form.kind, "path": g.form.path, "perks": g.perks, "food": roundi(g.food)})
+		"goals": g.goals.done, "form": g.form.kind, "path": g.form.path, "perks": g.perks, "food": roundi(g.food)})
 	file = null
 
 func folder() -> void:

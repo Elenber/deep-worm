@@ -30,7 +30,7 @@ func hard() -> float:
 
 ## Во сколько раз крепче дома.
 func wall() -> float:
-	return 1.0 + anger * Tune.ANGER_WALL * g.map.get("wall", 1.0)
+	return 1.0 + minf(anger, 5.0 + anger * 0.35) * Tune.ANGER_WALL * g.map.get("wall", 1.0)
 
 func tough() -> float:
 	return 1.0 + anger * Tune.ANGER_HP
@@ -38,7 +38,7 @@ func tough() -> float:
 func step(dt: float) -> void:
 	if g.map.has("calm"):
 		return
-	anger = base + g.city.share() * Tune.ANGER_CITY + g.town_time / Tune.ANGER_TIME + maxf(0.0, g.clock - Tune.ANGER_LATE) / Tune.ANGER_LATE_TIME
+	anger = base + g.city.share() * Tune.ANGER_CITY + g.town_time / Tune.ANGER_TIME + maxf(0.0, g.town_time - Tune.ANGER_LATE) / Tune.ANGER_LATE_TIME
 	if int(anger) > star:
 		star = int(anger)
 		if star < Tune.ANGER_SAY.size():
@@ -47,7 +47,7 @@ func step(dt: float) -> void:
 		g.snd.play("alarm")
 	wave_cd -= dt
 	if wave_cd <= 0:
-		wave_cd = maxf(4.5, 10.0 - anger * 0.5) * (1.8 if g.boss.on else 1.0)
+		wave_cd = maxf(4.5, 10.0 - anger * 0.5) * (1.6 if g.boss.on else 1.0)
 		wave += 1
 		send()
 	for i in range(hunters.size() - 1, -1, -1):
@@ -80,9 +80,9 @@ func send() -> void:
 func edge(side: float, more: float) -> float:
 	var far: float = 640.0 / g.cam.zoom.x + 120.0 + more
 	var x: float = g.pos.x + side * far
-	if x < 40 or x > g.WW - 40:
+	if x < 40 or x > g.right() - 40:
 		x = g.pos.x - side * far
-	return clampf(x, 40, g.WW - 40)
+	return clampf(x, 40, g.right() - 40)
 
 # ---------- охотники ----------
 func hatch(x: float) -> void:

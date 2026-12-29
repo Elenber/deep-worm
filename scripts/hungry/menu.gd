@@ -130,6 +130,8 @@ func show_page(p: Control) -> void:
 		q.visible = q == p
 
 func open_main() -> void:
+	if not g.running:
+		g.choosing = false
 	hud.run.visible = false
 	hud.den.visible = false
 	hud.pause.visible = false

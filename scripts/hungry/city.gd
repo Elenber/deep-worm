@@ -17,6 +17,10 @@ var crumble: Array = []  # рассыпаются от звона: {h, t}
 var tall := {}           # номер дома: сколько в нём было этажей
 var lost := {}           # и сколько уже нет
 var palace := 0          # этажей во дворце на старте
+var plots: Array = []    # участки: {x, wide, kind, lo, hi, house, t — когда опустел}
+var cd := 0.0
+var left := 0            # этажей стоит
+var full := 0            # и сколько было в начале
 var buried := 0          # этажей съедено из-под песка, для подсказки
 
 func _init(game) -> void:
@@ -32,6 +36,10 @@ func build() -> void:
 	palace = 0
 	tall = {}
 	lost = {}
+	plots = []
+	cd = 0.0
+	left = 0
+	full = 0
 	var x := 260.0
 	for q in g.map.quarters:
 		var end: float = x + q[1]
@@ -41,25 +49,78 @@ func build() -> void:
 			continue
 		while x < end - 60.0:
 			var wide: int = [3, 3 + randi() % 2, 4, 5, 4, 11][kind]
-			var high := randi_range(q[2], q[3])
-			for i in wide:
-				var top := high
-				if kind == 3:
-					top -= absi(i - 2) * 3
-				elif kind == 5:
-					top -= absi(i - 5) * 2
-				elif kind == 2 and (i == 0 or i == wide - 1):
-					top -= 2
-				elif kind == 0 and g.map.sand:
-					top = maxi(1, top - randi() % 3)   # контейнеры стоят неровно
-				add_col(x + i * BW, kind, top)
-			if g.map.has("bells"):
-				hang_bell(wide)
-			houses += 1
+			if kind < 5:
+				plots.append({"x": x, "wide": wide, "kind": kind, "lo": q[2], "hi": q[3], "house": houses, "t": -1.0})
+			raise(x, kind, wide, randi_range(q[2], q[3]))
 			x += wide * BW + (40 + randi() % 50 if kind < 2 else 26 + randi() % 26)
 			if kind >= 4:   # генератор и дворец стоят по одному
 				break
 		x = end
+	full = left
+
+## Дом целиком, со своим силуэтом.
+func raise(x: float, kind: int, wide: int, high: int) -> void:
+	for i in wide:
+		var top := high
+		if kind == 3:
+			top -= absi(i - wide / 2) * 3
+		elif kind == 5:
+			top -= absi(i - 5) * 2
+		elif kind == 2 and (i == 0 or i == wide - 1):
+			top -= 2
+		elif kind == 0 and g.map.sand:
+			top -= randi() % 3   # контейнеры стоят неровно
+		add_col(x + i * BW, kind, maxi(1, top))
+	if g.map.has("bells"):
+		hang_bell(wide)
+	houses += 1
+
+## Люди отстраивают съеденное за краем экрана, и со временем всё выше.
+func rebuild(dt: float) -> void:
+	cd -= dt
+	if cd > 0:
+		return
+	cd = Tune.BUILD_EVERY * (0.5 if g.boss.on else 1.0)
+	var stands := {}
+	for c in cols:
+		if not c.list.is_empty():
+			stands[c.house] = true
+	var far: float = g.get_viewport_rect().size.x / g.cam.zoom.x / 2.0 + 200.0
+	var free: Array = []
+	for q in plots:
+		if stands.has(q.house):
+			q.t = -1.0
+		elif q.t < 0:
+			q.t = g.clock
+		elif q.kind == 4:
+			if gens() > 0 and g.clock - q.t > Tune.GEN_REST:
+				q.t = -1.0
+				cols = cols.filter(func(c): return c.house != q.house)
+				q.house = houses
+				raise(q.x, 4, q.wide, q.hi)
+				g.hud.flash("Генератор починили!", Color("#ed629f"))
+				return
+		elif g.clock - q.t > Tune.BUILD_REST and absf(q.x + 60 - g.pos.x) > far:
+			free.append(q)
+	if free.is_empty() or left > full * Tune.BUILD_FULL:
+		return
+	var q: Dictionary = free.pick_random()
+	cols = cols.filter(func(c): return c.house != q.house)
+	tall.erase(q.house)
+	lost.erase(q.house)
+	var kind: int = q.kind
+	var lo: int = q.lo
+	var hi: int = q.hi
+	var up := int(randf() * g.town_time / Tune.BUILD_BIGGER * 2.0)
+	if up > 0 and kind < 3:
+		kind = mini(3, kind + up)
+		lo = [2, 4, 7, 12][kind]
+		hi = [4, 8, 11, 15][kind]
+	q.house = houses
+	q.t = -1.0
+	raise(q.x, kind, q.wide, randi_range(lo, hi))
+	for i in 3 if g.folk.size() < 170 else 0:
+		g.add_folk(q.x + randf_range(-60, 140), false)
 
 ## Новый дом посреди захода.
 func add_house(x: float, kind: int, wide: int, high: int) -> void:
@@ -75,7 +136,9 @@ func add_col(x: float, kind: int, high: int) -> void:
 	for i in high:
 		list.append({"y": ground - i * BH, "vy": 0.0, "hp": hp, "max": hp, "k": kind, "t": 0.0, "acid": 0.0, "win": randi() % 4, "bell": false, "armor": g.map.has("armor") and high >= 4 and i < ceili(high * 0.5)})
 		palace += 1 if kind == 5 else 0
-		total += info.food
+		if full == 0:
+			total += info.food
+		left += 1
 	tall[houses] = tall.get(houses, 0) + high
 	cols.append({"x": x, "ground": ground, "still": false, "list": list, "house": houses, "was": kind})
 
@@ -191,7 +254,12 @@ func melt(c: Dictionary, i: int, b: Dictionary, dt: float) -> bool:
 	b.hp -= b.acid * dt
 	if b.hp > 0:
 		return false
+	var bite: float = b.acid
 	drop(c, i, 0.7)
+	if g.up("melt"):
+		for j in [i - 1, i]:
+			if j >= 0 and j < c.list.size() and not c.list[j].armor and c.list[j].k != 5:
+				c.list[j].acid = maxf(c.list[j].acid, bite * 0.8)
 	return true
 
 ## Земля под столбиками изменилась: пусть проверят опору.
@@ -228,6 +296,7 @@ func drop(c: Dictionary, i: int, part: float) -> void:
 	c.list.remove_at(i)
 	c.still = false
 	gone += Tune.BLOCKS[b.k].food
+	left -= 1
 	lost[c.house] = lost.get(c.house, 0) + 1
 	# подгрызенный дом не стоит: остаток рушится сам
 	if g.map.has("brittle") and lost[c.house] == ceili(tall[c.house] * g.map.brittle) and tall[c.house] > lost[c.house]:
@@ -264,17 +333,17 @@ func bite(p: Vector2, r: float, dmg: float, part: float, pause: float) -> Vector
 						q.armor = false
 					g.snd.play("boom", absf(c.x - g.pos.x))
 				else:
-					k = 0.4 if g.form.kind == "drill" else Tune.ARMOR
+					k = 0.9 if g.form.kind == "drill" else Tune.ARMOR
 			if b.k == 5 and shielded:
 				k = 0.0
 				g.shield_hit(near)
-			b.hp -= dmg / g.wrath.wall() * k
+			b.hp -= dmg / (g.wrath.wall() * g.tide.soft()) * k
 			if b.hp <= 0:
 				drop(c, i, part)
 			else:
 				held += 1
 				if g.up("acid") > 0 and k > 0.9 and part > 0.8:
-					b.acid = g.power() * 0.6
+					b.acid = g.power() * (0.3 + 0.15 * g.up("acid"))
 					c.still = false
 				g.chip(near.x, near.y, b.k)
 	return Vector2i(hit, held)
@@ -309,7 +378,7 @@ func draw(ci: CanvasItem, left: float, right: float) -> void:
 				ci.draw_rect(Rect2(x + 1.5, y + 1.5, BW - 3, BH - 3), Color("#8c93a8").lightened(0.4) if hot else Color("#6d7389"))
 				ci.draw_line(Vector2(x + 3, y + BH - 5), Vector2(x + BW - 3, y + 4), Color("#8c93a8"), 3)
 				for q in [Vector2(5, 5), Vector2(BW - 5, 5), Vector2(5, BH - 5), Vector2(BW - 5, BH - 5)]:
-					ci.draw_circle(Vector2(x, y) + q, 1.6, Color("#c9cee0"))
+					ci.draw_rect(Rect2(x + q.x - 1.4, y + q.y - 1.4, 2.8, 2.8), Color("#c9cee0"))   # круги тут стоили десяти кадров в секунду
 				continue
 			if b.bell:
 				var glow := 0.5 + 0.5 * sin(g.now * 6 + c.x)

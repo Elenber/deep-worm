@@ -1,7 +1,7 @@
 extends SceneTree
 ## Бот «Прожорливого»: играет заходы целиком, способности берёт наугад, в логове тратит всё.
 ## Печатает строку на каждую минуту и итог захода.
-## godot --headless --path . -s tests/hungry_bot.gd -- <сколько заходов> [номер города, 0 — с начала] [форма] [путь] [city1…city3]
+## godot --headless --path . -s tests/hungry_bot.gd -- <сколько заходов> [номер города, 0 — с начала] [форма] [путь] [den5 — логово 5-й ступени] [late — сразу к Матке] [stay — не уходить из пройденного города]
 
 const Tune := preload("res://scripts/hungry/tune.gd")
 var game
@@ -18,22 +18,34 @@ func run() -> void:
 	await process_frame
 	game.set_process(false)
 	var args := OS.get_cmdline_user_args()
-	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "set": {"sfx": 0.0, "amb": 0.0, "test": 1.0}}
+	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "times": {}, "set": {"sfx": 0.0, "amb": 0.0, "test": 1.0}}
 	game.apply_opts()
+	for a in args:
+		if a.begins_with("den"):   # логово, прокачанное до этой ступени
+			for k in Tune.DEN: game.save.den[k] = mini(Tune.DEN[k].max, int(a.trim_prefix("den")))
 	var from := int(args[1]) if args.size() > 1 else 0
 	for n in int(args[0]) if args.size() > 0 else 1:
 		var t0 := Time.get_ticks_msec()
 		var worst := 0
 		game.aim_override = Vector2.ZERO
 		game.begin(from)
+		if args.has("late"):   # сразу к приходу Матки
+			game.level = 45
+			game.picks = 44
+			game.mass = 12000.0
+			game.town_time = Tune.BOSS_AT - 10.0
 		var goal = null
 		var steps := 0
 		var low := 1.0
 		var ten := 0.0
-		while game.running and steps < 3600 * 40:
+		while game.running and steps < 3600 * 45:
 			steps += 1
 			if game.resting:
-				game.go_on()
+				print("  ПРОЙДЕН %s на %d:%02d, ур %d" % [game.map.n, int(game.town_time) / 60, int(game.town_time) % 60, game.level])
+				if args.has("stay") and game.town != Tune.VILLAGE:
+					game.stay()
+				else:
+					game.go_on()
 			while game.running and (game.choosing or game.picks > 0 and game.moving <= 0):
 				if not game.choosing:
 					game.ask()
@@ -42,7 +54,8 @@ func run() -> void:
 					game.take(game.offer.find(want[0]) if not want.is_empty() else randi() % game.offer.size())
 			if steps % 12 == 1:
 				goal = pick()
-			think(goal, steps)
+			if not dive(steps):
+				think(goal, steps)
 			if game.lesson.on and game.lesson.key() == "dash":
 				game.boost_override = steps % 8 < 4
 			var a := Time.get_ticks_usec()
@@ -52,9 +65,9 @@ func run() -> void:
 				ten = game.clock
 			low = minf(low, game.hp / game.hp_max())
 			if steps % 3600 == 0:
-				print("  мин %d: %s, ур %d, %s, злость %.1f, здоровье %d/%d (мин %d%%), людей %d, охотников %d" % [steps / 3600, game.goal_text(), game.level, Tune.NAMES[game.stage], game.wrath.anger, game.hp, game.hp_max(), low * 100, game.foes.size(), game.wrath.hunters.size()])
+				print("  мин %d: %s, босс %d, ур %d, %s, злость %.1f, здоровье %d/%d (мин %d%%), людей %d, охотников %d, этажей стоит %d%%, самородков %d, жителей %d, целей %d" % [steps / 3600, game.goal_text(), game.boss.hp if game.boss.on else 0, game.level, Tune.NAMES[game.stage], game.wrath.anger, game.hp, game.hp_max(), low * 100, game.foes.size(), game.wrath.hunters.size(), 100 * game.city.left / maxi(1, game.city.full), game.deep.got, game.deep.slain, game.goals.done])
 				low = 1.0
-		print("ЗАХОД %d: 10 уровней за %d с, %s, всего %d:%02d, %s, %s, ур %d, корм %d, событий %d, попаданий %d, босс %d%%, охотников съедено %d, добили %s, шаг ср %.2f макс %.1f мс, куплено %s" % [n + 1, ten, game.form.title(), int(game.clock) / 60, int(game.clock) % 60, game.goal_text(), "ПОБЕДА" if game.won_now else "смерть", game.level, game.food, game.events.done, game.hits, 100 * game.boss.hp / game.boss.top, game.killed, game.hurt_by, float(Time.get_ticks_msec() - t0) / steps, worst / 1000.0, shop()])
+		print("ЗАХОД %d: 10 уровней за %d с, %s, всего %d:%02d, %s, %s, ур %d, корм %d, событий %d, попаданий %d, босс %d%%, охотников съедено %d, добили %s, шаг ср %.2f макс %.1f мс, куплено %s" % [n + 1, ten, game.form.title(), int(game.clock) / 60, int(game.clock) % 60, game.goal_text(), "ПОБЕДА" if game.won_now else "смерть", game.level, game.food, game.events.done, game.hits, 100 * game.boss.hp / maxf(1, game.boss.top), game.killed, game.hurt_by, float(Time.get_ticks_msec() - t0) / steps, worst / 1000.0, shop()])
 	quit()
 
 func shop() -> Array:
@@ -101,6 +114,34 @@ func pick():
 			bv = v
 			best = c
 	return best
+
+## Вниз: в налёт, по цели или когда больно. Возвращает, занят ли бот глубиной.
+func dive(n: int) -> bool:
+	if game.map.has("calm"):
+		if game.lesson.key() != "gem":
+			return false
+	elif game.boss.on or game.tide.phase == "quake" or game.air:
+		return false
+	var down: bool = game.lesson.key() == "gem" or game.tide.phase == "raid" or game.goals.key in ["gems", "beasts", "nest", "cocoon"] or game.hp < game.hp_max() * 0.4
+	if not down or game.tide.under > 13 and game.tide.phase != "raid":
+		return false
+	var to = null
+	if game.goals.key in ["beasts", "nest", "cocoon"] and game.hp > game.hp_max() * 0.5:
+		to = game.goals.mark()
+	if to == null:
+		to = game.deep.nearest(["ore", "heart", "core"])
+	if to == null:
+		return false
+	var p: Vector2 = game.pos
+	var want: Vector2 = (to - p).limit_length(400)
+	# вулкан обходит, но не идеально
+	for v in game.deep.lava:
+		var d: Vector2 = p - v.p
+		if d.length() < v.r + 170:
+			want += d.normalized() * 420
+	game.aim_override = p + want
+	game.boost_override = n % 60 < 25
+	return true
 
 func bv_near(b: Dictionary) -> float:
 	return 1e9 if b.is_empty() else absf(b.x - game.pos.x)

@@ -1,5 +1,5 @@
 extends RefCounted
-## Царь-червь: последняя защита Столицы. Голова и тело в броне, уязвим хвост; теряя здоровье, становится короче.
+## Матка охотников приходит в каждый город, Царь-червь — последняя защита Столицы. Голова и тело в броне, уязвим хвост; теряя здоровье, становится короче.
 
 const Tune := preload("res://scripts/hungry/tune.gd")
 const GOLD := Color("#ffd58a")
@@ -20,6 +20,8 @@ var cd := 0.0            # до следующего укуса
 var sore := 0.0          # до следующей раны
 var hit := 0.0
 var shield_say := 0.0
+var wakes := 0           # сколько раз вылезал в этом городе
+var slain := 0
 
 func _init(game) -> void:
 	g = game
@@ -28,6 +30,11 @@ func reset() -> void:
 	on = false
 	dead = false
 	segs = []
+	wakes = 0
+	slain = 0
+
+func title() -> String:
+	return "Царь-червь" if g.map.has("capital") else "Матка охотников"
 
 func wake(x: float) -> void:
 	on = true
@@ -35,7 +42,8 @@ func wake(x: float) -> void:
 	p = Vector2(x, g.line_at(x) + 620)
 	v = Vector2(0, -200)
 	a = -PI / 2
-	top = Tune.BOSS.hp
+	top = Tune.BOSS.hp * (1.0 + Tune.BOSS_MORE * wakes) * (4.0 if g.map.has("capital") else 1.0)
+	wakes += 1
 	hp = top
 	segs = []
 	for i in 18:
@@ -43,7 +51,7 @@ func wake(x: float) -> void:
 	mode = "hunt"
 	t = 3.5
 	cd = 1.5
-	g.hud.flash("Царь-червь! Бей в хвост!", RED)
+	g.hud.flash(title() + "! Бей в хвост!", RED)
 	g.shake = 18
 	g.snd.play("bigboom")
 
@@ -71,6 +79,8 @@ func step(dt: float) -> void:
 			fast = 60.0
 		"rush":
 			fast = 1000.0
+		"tired":
+			fast = 70.0
 		"spit":
 			want = -PI / 2
 			fast = 620.0
@@ -100,13 +110,13 @@ func step(dt: float) -> void:
 			q = lead + (q - lead).normalized() * 32
 		segs[i] = q
 		lead = q
-	if cd <= 0:
+	if cd <= 0 and mode != "tired":
 		var r: float = 30.0 + 14.0 * g.size()
 		for i in range(-1, g.segs.size()):
 			var q: Vector2 = g.pos if i < 0 else g.segs[i]
 			if q.distance_to(p) < r:
 				cd = 1.0
-				g.wound(Tune.BOSS.rush if mode == "rush" else Tune.BOSS.bite, p, "Царь-червь")
+				g.wound(Tune.BOSS.rush if mode == "rush" else Tune.BOSS.bite, p, title())
 				break
 
 func next() -> void:
@@ -127,6 +137,11 @@ func next() -> void:
 			mode = "rush"
 			t = 1.0
 			g.snd.play("dash")
+		"rush":
+			# промахнулся и выдохся: вот теперь его и грызть
+			mode = "tired"
+			t = Tune.BOSS.tired
+			g.say(p + Vector2(0, -70), "выдохся!", GOLD, true)
 		_:
 			mode = "hunt"
 			t = randf_range(3.0, 4.5)
@@ -135,7 +150,7 @@ func spit() -> void:
 	g.snd.play("boom")
 	for i in 11:
 		var dir := Vector2.from_angle(-PI + PI * (i + 0.5) / 11.0)
-		g.shots.append({"p": p, "v": dir * 340, "l": 3.0, "d": Tune.BOSS.spit, "by": "Царь-червь", "mine": false, "g": 260.0})
+		g.shots.append({"p": p, "v": dir * 340, "l": 3.0, "d": Tune.BOSS.spit, "by": title(), "mine": false, "g": 260.0})
 
 func bite(at: Vector2, r: float, d: float) -> void:
 	if not on or sore > 0:
@@ -146,17 +161,19 @@ func bite(at: Vector2, r: float, d: float) -> void:
 		k = 0.12
 	for i in segs.size():
 		if segs[i].distance_to(at) < r + 18:
-			k = maxf(k, 1.0 if i >= segs.size() - 3 else 0.25)
+			k = maxf(k, 1.0 if i >= segs.size() - 3 else Tune.BOSS.body)
 	if k == 0:
 		return
 	sore = 0.1
 	hit = 0.1
-	hp -= d * k
+	# за один укус не больше CHUNK: даже переросший червь не съест его за пять секунд
+	hp -= minf(d * k * (1.6 if mode == "tired" else 1.0), top * Tune.BOSS.chunk)
 	if k == 1.0:
 		g.burst(tail(), 4, GOLD, 260)
 	if hp <= 0:
 		on = false
 		dead = true
+		slain += 1
 		for q in segs + [p]:
 			g.rings.append({"p": q, "l": 1.0, "r": 90.0})
 			g.burst(q, 6, GOLD, 360)
@@ -174,6 +191,9 @@ func bite(at: Vector2, r: float, d: float) -> void:
 func draw() -> void:
 	if not on:
 		return
+	if mode == "tired":
+		for i in 3:
+			g.draw_circle(p + Vector2(34 * cos(g.now * 5 + i * TAU / 3), -52 + 9 * sin(g.now * 5 + i * TAU / 3)), 6, GOLD)
 	if mode == "mark":
 		var to := p + Vector2.from_angle(a) * 1000
 		g.draw_line(p, to, Color(RED, 0.25 + 0.25 * sin(g.now * 30)), 26)
