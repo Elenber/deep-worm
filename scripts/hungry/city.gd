@@ -2,6 +2,7 @@ extends RefCounted
 ## Город из этажей. Каждый столбик дома стоит на земле сам: выбей этаж — верхние упадут,
 ## выкопай землю под ним — просядет весь столбик.
 
+const Art := preload("res://scripts/art.gd")
 const Tune := preload("res://scripts/hungry/tune.gd")
 const BW := 28.0
 const BH := 24.0
@@ -348,54 +349,60 @@ func bite(p: Vector2, r: float, dmg: float, part: float, pause: float) -> Vector
 				g.chip(near.x, near.y, b.k)
 	return Vector2i(hit, held)
 
+## Все стены лежат в одной картинке walls.png (её собирает tools/pack_walls.py): так сотни этажей рисуются за один проход.
+## Стены в ней светлые, цвет даёт краска города. Ячейка: столбец и ряд.
+const CELL := Vector2(128, 112)
+const BOX := Vector2i(6, 0)
+const CRYSTAL := Vector2i(7, 0)
+const PLATE := Vector2i(0, 2)
+const CHIME := Vector2i(1, 2)
+const TILES := Vector2i(2, 2)
+const FLAT := Vector2i(3, 2)
+const CRACK := Vector2i(4, 2)
+const CRACKS := Vector2i(5, 2)
+
+func cell(ci: CanvasItem, t: Texture2D, at: Vector2i, r: Rect2, tint := Color.WHITE, from := 0.0, to := 1.0) -> void:
+	var src := Rect2(Vector2(at) * CELL + Vector2(8 + 112 * from, 8), Vector2(112 * (to - from), 96))
+	ci.draw_texture_rect_region(t, Rect2(r.position.x + r.size.x * from, r.position.y, r.size.x * (to - from), r.size.y), src, tint)
+
 func draw(ci: CanvasItem, left: float, right: float) -> void:
+	var t: Texture2D = Art.tex("walls")
+	var sand: bool = g.map.sand
+	var gems: bool = g.map.has("bells")
 	for c in cols:
 		if c.x < left - BW or c.x > right + BW:
 			continue
 		var x: float = c.x - BW / 2
 		for i in c.list.size():
 			var b: Dictionary = c.list[i]
-			var info: Dictionary = Tune.BLOCKS[b.k]
 			var wall: Color = g.map.walls[b.k]
-			if g.map.sand:
-				if b.k == 0:
-					wall = BOXES[b.win]
-				if sunk(c, b):
-					wall = wall.darkened(0.3)
+			var box: bool = sand and b.k == 0
+			if box:
+				wall = BOXES[b.win]
+			if sand and sunk(c, b):
+				wall = wall.darkened(0.3)
 			if b.acid > 0:
 				wall = wall.lerp(Color("#a6ed91"), 0.35)
-			var y: float = b.y - BH
+			var r := Rect2(x, b.y - BH, BW, BH)
 			var hot: bool = b.t > g.clock
-			ci.draw_rect(Rect2(x, y, BW, BH), Color("#191b32"))
-			ci.draw_rect(Rect2(x + 1.5, y + 1.5, BW - 3, BH - 2), wall.lightened(0.5) if hot else wall)
-			ci.draw_rect(Rect2(x + 1.5, y + BH - 5, BW - 3, 4), wall.darkened(0.22))
-			if g.map.sand and b.k == 0:
-				# контейнер: рёбра вместо окон
-				for k in 5:
-					ci.draw_rect(Rect2(x + 4 + k * 4.6, y + 4, 1.6, BH - 10), wall.darkened(0.3))
+			var flash := Color(1.8, 1.8, 1.8) if hot else Color.WHITE
 			if b.armor:
-				# стальной лист с заклёпками
-				ci.draw_rect(Rect2(x + 1.5, y + 1.5, BW - 3, BH - 3), Color("#8c93a8").lightened(0.4) if hot else Color("#6d7389"))
-				ci.draw_line(Vector2(x + 3, y + BH - 5), Vector2(x + BW - 3, y + 4), Color("#8c93a8"), 3)
-				for q in [Vector2(5, 5), Vector2(BW - 5, 5), Vector2(5, BH - 5), Vector2(BW - 5, BH - 5)]:
-					ci.draw_rect(Rect2(x + q.x - 1.4, y + q.y - 1.4, 2.8, 2.8), Color("#c9cee0"))   # круги тут стоили десяти кадров в секунду
-				continue
-			if b.bell:
+				cell(ci, t, PLATE, r, flash)
+			elif b.bell:
 				var glow := 0.5 + 0.5 * sin(g.now * 6 + c.x)
-				ci.draw_circle(Vector2(c.x, y + BH / 2), 22 + 8 * glow, Color(1, 1, 1, 0.22))
-				ci.draw_rect(Rect2(x + 1.5, y + 1.5, BW - 3, BH - 2), Color("#ffe9a8").lerp(Color.WHITE, glow))
-				ci.draw_colored_polygon(PackedVector2Array([Vector2(c.x, y + 3), Vector2(c.x + 8, y + 12), Vector2(c.x, y + 21), Vector2(c.x - 8, y + 12)]), Color("#ed8fb4"))
-				continue
-			if g.map.has("bells"):
-				# грань кристалла
-				ci.draw_colored_polygon(PackedVector2Array([Vector2(x + 2, y + 2), Vector2(x + BW - 2, y + 2), Vector2(x + 2, y + BH - 5)]), wall.lightened(0.28))
-			for k in 0 if g.map.sand and b.k == 0 else 2:
-				var on: bool = b.win != k
-				ci.draw_rect(Rect2(x + 5 + k * 11, y + 6, 7, 9), info.win if on else wall.darkened(0.45))
-			if b.hp < b.max * 0.67:
-				ci.draw_polyline(PackedVector2Array([Vector2(x + 4, y + 3), Vector2(x + 12, y + 11), Vector2(x + 9, y + 20)]), Color("#191b32"), 2)
-			if b.hp < b.max * 0.34:
-				ci.draw_polyline(PackedVector2Array([Vector2(x + 24, y + 4), Vector2(x + 16, y + 12), Vector2(x + 22, y + 21)]), Color("#191b32"), 2)
+				ci.draw_circle(r.get_center(), 22 + 8 * glow, Color(1, 1, 1, 0.22))
+				cell(ci, t, CHIME, r, Color(1, 1, 1) * (1.0 + 0.5 * glow))
+			else:
+				var kind: Vector2i = BOX if box else CRYSTAL if gems and b.k < 3 else Vector2i(b.k, 0)
+				cell(ci, t, kind, r, wall.lightened(0.5) * flash if hot else wall)
+				if not box:
+					# свет в окнах: в каждом втором этаже одно из двух не горит
+					var light: Color = Color.WHITE if b.k == 4 else Tune.BLOCKS[b.k].win
+					cell(ci, t, kind + Vector2i(0, 1), r, light, 0.5 if b.win == 0 and b.k != 4 else 0.0, 0.5 if b.win == 1 and b.k != 4 else 1.0)
+			if b.hp < b.max * 0.67 and not b.bell:
+				cell(ci, t, CRACKS if b.hp < b.max * 0.34 else CRACK, r)
 			if i == c.list.size() - 1:
-				ci.draw_rect(Rect2(x - 2, y - 4, BW + 4, 6), Color("#191b32"))
-				ci.draw_rect(Rect2(x - 1, y - 3, BW + 2, 3), Color("#ed8fb4") if b.k == 0 and not g.map.sand else wall.lightened(0.25))
+				if b.k == 0 and not sand:
+					cell(ci, t, TILES, Rect2(x - 1, r.position.y - 9, BW + 2, 10))
+				else:
+					cell(ci, t, FLAT, Rect2(x - 1, r.position.y - 5, BW + 2, 6), wall.lightened(0.25))

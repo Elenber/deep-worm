@@ -17,7 +17,10 @@ const SHEETS := {
 	"forks": [4, 2, "seg_mill,seg_quill,seg_whip,seg_leech,seg_fear,seg_spring,seg_carpet,seg_huge"],
 	"foes": [4, 2, "queen,queen_seg,queen_weak,queen_tail,king,hunter,hunter_seg,hunter_tail"],
 	"traffic": [4, 2, "truck,tanker,loco,wagon,ship_bow,ship_hold,ship_stern,tent"],
+	"folk": [4, 2, "folk_0,folk_1,folk_2,folk_3,mob_0,mob_1,mob_2,mob_3"],
+	"autos": [4, 2, "car_0,car_1,car_2,car_3,car_4,car_5,car_6,car_7"],
 }
+const PIERCE := ["folk"]   # фон виден и в просветах между рукой и телом
 const SCENES := ["backdrop", "backdrop_deep", "menu"]
 const OUT := "res://assets/art/"
 const NEAR := 26.0   # ближе к цвету фона: фон
@@ -52,14 +55,14 @@ func run(args: PackedStringArray) -> int:
 		plan = SHEETS[args[0]]
 	else:
 		return fail("неизвестный лист " + args[0])
-	return cut(image, plan[0], plan[1], (plan[2] as String).split(","))
+	return cut(image, plan[0], plan[1], (plan[2] as String).split(","), args[0] in PIERCE)
 
 func shrink(image: Image, side: int) -> void:
 	var k := float(side) / maxi(image.get_width(), image.get_height())
 	if k < 1.0:
 		image.resize(roundi(image.get_width() * k), roundi(image.get_height() * k), Image.INTERPOLATE_LANCZOS)
 
-func cut(image: Image, cols: int, rows: int, names: PackedStringArray) -> int:
+func cut(image: Image, cols: int, rows: int, names: PackedStringArray, pierce := false) -> int:
 	var w := image.get_width()
 	var h := image.get_height()
 	var px := image.get_data()
@@ -78,6 +81,10 @@ func cut(image: Image, cols: int, rows: int, names: PackedStringArray) -> int:
 	for y in h:
 		stack.append(y * w)
 		stack.append(y * w + w - 1)
+	if pierce:
+		for i in w * h:
+			if Vector3(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]).distance_to(bg) < 9:
+				stack.append(i)
 	while not stack.is_empty():
 		var i := stack[stack.size() - 1]
 		stack.resize(stack.size() - 1)

@@ -550,7 +550,8 @@ func enter_town() -> void:
 	form.new_town()
 
 func add_folk(x: float, car: bool) -> void:
-	folk.append({"x": x, "dir": 1.0 if randf() < 0.5 else -1.0, "v": randf_range(28, 60), "c": [Color("#ed8fb4"), Color("#ffd58a"), Color("#a8e6f0"), Color("#f1f0e8")].pick_random(), "t": randf() * 9, "car": car})
+	folk.append({"x": x, "dir": 1.0 if randf() < 0.5 else -1.0, "v": randf_range(28, 60), "c": [Color("#ed8fb4"), Color("#ffd58a"), Color("#a8e6f0"), Color("#f1f0e8")].pick_random(), "t": randf() * 9, "car": car,
+		"n": randi() % 4 if not car else [3, 7].pick_random() if map.has("calm") else randi() % 7})   # трактор и пикап в деревне, остальные в городе
 
 func new_tally() -> void:
 	tally = {"floors": 0, "fell": 0, "folk": 0, "combo": 0, "hurt": {}, "level": level, "perks": perks.duplicate(), "events": events.done}
@@ -1155,7 +1156,7 @@ func dust(x: float, y: float) -> void:
 
 # ---------- люди и машины ----------
 func add_foe(k: String, x: float, y: float) -> void:
-	foes.append({"k": k, "p": Vector2(x, y), "hp": Tune.FOES[k].hp * wrath.tough(), "cd": randf_range(1, 2.5), "t": 0.0, "hit": 0.0, "side": 1.0, "v": randf_range(0.8, 1.25), "c": [Color("#ed8fb4"), Color("#ffd58a"), Color("#d98a6a"), Color("#a7aecf")].pick_random()})
+	foes.append({"k": k, "p": Vector2(x, y), "hp": Tune.FOES[k].hp * wrath.tough(), "cd": randf_range(1, 2.5), "t": 0.0, "hit": 0.0, "side": 1.0, "v": randf_range(0.8, 1.25), "c": [Color("#ed8fb4"), Color("#ffd58a"), Color("#d98a6a"), Color("#a7aecf")].pick_random(), "n": randi() % 4})
 
 func hurt(f: Dictionary, d: float) -> void:
 	f.hp -= d
@@ -1532,40 +1533,18 @@ func draw_worm() -> void:
 				draw_arc(p, 4.6 * s, -PI / 2, -PI / 2 + TAU * minf(1.0, float(meals) / meals_need()), 20, Color("#ffd58a"), 2 * s)
 
 ## Разозлённый человек: вилы или факел в руке, розовые глаза.
+## Ширина картинок подобрана так, чтобы все были одного роста. Ноги не двигаются: ходьбу показывают прыжки и наклон.
+const FOLK_W := [22.0, 21.0, 22.0, 21.0]
+const MOB_W := [27.0, 26.0, 30.0, 27.0]
+const CAR_W := [32.0, 34.0, 35.0, 36.0, 37.0, 37.0, 37.0, 32.0]
+
 func draw_mob(f: Dictionary) -> void:
-	var p: Vector2 = f.p
-	var ink := Color("#191b32")
-	var leg: float = sin(now * 14 * f.v + p.x * 0.05) * 4
-	draw_line(p + Vector2(0, -6), p + Vector2(leg, 0), ink, 2.5)
-	draw_line(p + Vector2(0, -6), p + Vector2(-leg, 0), ink, 2.5)
-	draw_line(p + Vector2(0, -15), p + Vector2(0, -5), ink, 8)
-	draw_line(p + Vector2(0, -14), p + Vector2(0, -6), Color.WHITE if f.hit > 0 else f.c, 5)
-	draw_circle(p + Vector2(0, -19), 4.8, ink)
-	draw_circle(p + Vector2(0, -19), 3.5, Color("#f1c9b4"))
-	draw_circle(p + Vector2(f.side * 1.6, -19.5), 1.1, Color("#d0305f"))
-	var hand := p + Vector2(f.side * 7, -13)
-	draw_line(hand + Vector2(0, 7), hand + Vector2(f.side * 2, -14), ink, 2)
-	if f.v > 1.05:
-		draw_circle(hand + Vector2(f.side * 2, -16), 4 + sin(now * 20 + p.x), Color("#ff9f43"))
-		draw_circle(hand + Vector2(f.side * 2, -16), 2, Color("#ffe2a6"))
-	else:
-		for k in [-3, 0, 3]:
-			draw_line(hand + Vector2(f.side * 2 + k, -13), hand + Vector2(f.side * 2 + k, -20), ink, 1.6)
+	var beat: float = now * 11 * f.v + f.p.x * 0.05
+	part("mob_%d" % f.n, f.p + Vector2(0, 2 - 3 * absf(sin(beat))), MOB_W[f.n], 0.09 * sin(beat) * f.side, true, Color(2.4, 2.4, 2.4) if f.hit > 0 else Color.WHITE, Vector2(f.side, 1))
 
 func draw_folk(f: Dictionary) -> void:
-	var p := Vector2(f.x, stand_at(f.x))
+	var p := Vector2(f.x, stand_at(f.x) + 2)
 	if f.car:
-		draw_rect(Rect2(p + Vector2(-14, -11), Vector2(28, 8)), Color("#191b32"))
-		draw_rect(Rect2(p + Vector2(-12.5, -10), Vector2(25, 5.5)), f.c)
-		draw_rect(Rect2(p + Vector2(-7, -16), Vector2(14, 6)), Color("#191b32"))
-		draw_rect(Rect2(p + Vector2(-5.5, -15), Vector2(11, 4)), Color("#a8e6f0"))
-		for k in [-8, 8]:
-			draw_circle(p + Vector2(k, -3), 3.6, Color("#191b32"))
+		part("car_%d" % f.n, p - Vector2(0, 0.5 * absf(sin(f.t * 12))), CAR_W[f.n], 0, true, Color.WHITE, Vector2(f.dir, 1))
 		return
-	var leg: float = sin(f.t * 9) * 3
-	draw_line(p + Vector2(0, -6), p + Vector2(leg, 0), Color("#191b32"), 2)
-	draw_line(p + Vector2(0, -6), p + Vector2(-leg, 0), Color("#191b32"), 2)
-	draw_line(p + Vector2(0, -12), p + Vector2(0, -5), Color("#191b32"), 6)
-	draw_line(p + Vector2(0, -11), p + Vector2(0, -6), f.c, 4)
-	draw_circle(p + Vector2(0, -15), 3.6, Color("#191b32"))
-	draw_circle(p + Vector2(0, -15), 2.5, Color("#f1e4d8"))
+	part("folk_%d" % f.n, p - Vector2(0, 2.5 * absf(sin(f.t * 6))), FOLK_W[f.n], 0.08 * sin(f.t * 6), true, Color.WHITE, Vector2(f.dir, 1))
