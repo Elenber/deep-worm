@@ -236,10 +236,15 @@ func run() -> void:
 	var k0: String = game.offer[0]
 	game.take(0)
 	check(game.up(k0) == 1 and not game.choosing and game.picks == 0, "способность взята")
-	# шесть мест: чужие органы закрываются, свои растут дальше
+	# мест сначала четыре, остальные открываются с уровнем
 	game.perks = {}
-	for k in Tune.UPS.keys().slice(0, Tune.SLOTS): game.perks[k] = 1
-	check(game.perk_open("maw") and not game.perk_open("ore") and game.organs().size() == 6, "мест шесть, седьмой орган не взять")
+	game.level = 4
+	for k in Tune.UPS.keys().slice(0, 4): game.perks[k] = 1
+	check(game.perk_open("maw") and not game.perk_open("ore") and game.slots() == 4, "мест четыре, пятый орган не взять")
+	game.level = 15
+	check(game.perk_open("ore") and game.slots() == 5, "на 15 уровне открылось пятое место")
+	check(Tune.slots(22) == 6 and Tune.slots(60) == 7, "потом шестое и седьмое")
+	game.level = 4
 	for i in 30:
 		game.make_offer()
 		if game.offer.any(func(k): return game.up(k) == 0): check(false, "при полном теле предложен новый орган " + str(game.offer))
@@ -258,13 +263,35 @@ func run() -> void:
 	check(game.up("jaws") == 1 and game.fork_of("maw") == "jaws" and game.power() > p0 * 1.4, "развилка выбрана и работает")
 	game.make_offer()
 	check(not game.fork_offer() and game.organs().size() == 1, "развилка места не занимает и второй раз не выпадает")
+	# гибрид: предложен, освобождает место, сила органов остаётся
+	game.perks = {"maw": 4, "jaws": 1, "belly": 4, "feast": 1, "acid": 2, "guns": 1}
+	game.level = 12
+	game.form.kind = "gullet"
+	check(not game.perk_open("ore") and game.fuse.ready() == ["glut"], "Прорва готова, места заняты")
+	check(game.fuse.hint("guns") == "" and game.fuse.hint("bombs") != "" and game.fuse.hint("tail") != "", "рецепт подсказан там, где есть напарник")
+	game.picks = 1; game.ask()
+	check(game.offer.has("glut") and game.offer.size() == 3, "гибрид на столе")
+	var hp_was: float = game.hp_max()
+	game.take(game.offer.find("glut"))
+	check(game.up("glut") == 1 and game.up("maw") == 4 and game.hp_max() == hp_was, "слились, сила осталась")
+	check(game.fuse.cells().size() == 3 and game.perk_open("ore") and game.fuse.ready().is_empty() and game.fuse.hint("maw") == "" and game.fuse.match_for("tail")[0] == "sting", "место освободилось, второй раз Пасть не слить")
+	var mated := {}
+	for h in Tune.HYBRIDS:
+		for k in Tune.HYBRIDS[h].of:
+			check(Tune.UPS.has(k), "гибрид из настоящих органов: " + h)
+			mated[k] = true
+		check(not Tune.UPS.has(h) and not Tune.FORKS.has(h) and not Tune.FORMS.has(h) and not Tune.PATHS.has(h) and game.Art.tex(Tune.HYBRIDS[h].art) != null, "имя свободно, картинка есть: " + h)
+	check(mated.size() == Tune.UPS.size(), "у каждого органа есть гибрид")
 	game.perks = {}
-	for k in Tune.UPS.keys().slice(0, Tune.SLOTS):
+	for k in Tune.UPS:
 		game.perks[k] = Tune.RANKS
 		game.perks[Tune.UPS[k].fork[0]] = 1
+	for h in Tune.HYBRIDS: game.perks[h] = 1
 	game.picks = 3
 	game.ask()
 	check(not game.choosing and game.picks == 0, "когда брать нечего, игра не встаёт")
+	game.form.reset()
+	game.level = 2
 
 	# форма: выбор на своём уровне, развитие позже
 	fresh()
@@ -663,10 +690,60 @@ func run() -> void:
 	game.drop_bombs(0.01)
 	check(game.shots.size() == 1 and game.shots[0].boom > 90.0 and game.bomb_cd > 1.0, "Фугас редкий и огромный")
 
+	# гибриды делают то, что обещают
+	fresh()
+	game.picks = 0
+	game.perks = {"rebirth": 1}
+	game.hp = 5.0; game.safe = 0.0; game.shell = false
+	game.wound(500.0, game.pos)
+	check(absf(game.hp - game.hp_max() / 3.0) < 0.1, "Второе дыхание спасло")
+	game.safe = 0.0
+	game.wound(500.0, game.pos)
+	check(game.hp <= 0, "но не дважды подряд")
+	game.perks = {"plates": 1}; game.hp = 50.0; game.safe = 0.0
+	for i in 5: game.fuse.gem()
+	game.wound(10.0, game.pos)
+	check(game.fuse.plates == Tune.PLATES - 1 and game.hp == 50.0, "пластина приняла удар")
+	game.perks = {"glut": 1}; game.fuse.eaten = 0
+	for i in Tune.GLUT.every: game.fuse.ate()
+	check(game.hp > 50.0, "Прорва лечит")
+	game.perks = {"dragon": 1, "salvo": 1}; game.later = []; game.shots = []
+	game.fuse.roared(100.0)
+	check(game.later.size() == 5 and game.shots.size() == 10, "Дракон жжёт, Канонада стреляет")
+	game.perks = {"volcano": 1, "wave": 1}; game.later = []; game.shots = []
+	game.pos.x = 3000.0
+	game.fuse.breached()
+	check(game.later.size() == 12 and game.shots.size() == 6, "Вулкан и Землетрясение на вылете")
+	game.perks = {"flood": 1}
+	var wet: Dictionary = game.city.cols.filter(func(q): return q.list.size() >= 4)[0]
+	wet.list[3].hp = 9999.0
+	game.smash(Vector2(wet.x, wet.list[3].y), 30.0, 0.1)
+	check(wet.list[3].acid > 0, "Кислотный дождь облил дом")
+	game.perks = {"sting": 1}; game.shots = []; game.fuse.sting = 0.0
+	for i in game.segs.size(): game.segs[i] = Vector2(wet.x - 90, wet.list[3].y)
+	game.fuse.step(0.01)
+	check(game.shots.size() == 1, "Скорпион выстрелил")
+	game.perks = {"magnet": 1}
+	game.pos = Vector2(3000, game.line_at(3000) + 500)
+	game.deep.beasts = []; game.deep.gems = [{"p": game.pos + Vector2(420, 0), "k": "ore", "cave": {}}]
+	game.deep.step(0.1)
+	check(game.deep.gems[0].p.x < game.pos.x + 400, "Магнит тянет самородок издалека")
+	game.perks = {"swift": 1}; game.air = true; game.leaps = 0; game.dashes = 1; game.was_boost = false
+	game.pos = Vector2(3000, game.line_at(3000) - 700)
+	game.aim_override = game.pos + Vector2(300, -100); game.boost_override = true
+	game.move(0.01)
+	check(game.dashes == 1 and game.leaps == 1, "первый рывок Стрижа бесплатный")
+	game.was_boost = false
+	game.move(0.01)
+	check(game.dashes == 0, "второй уже нет")
+	game.boost_override = false; game.aim_override = Vector2.ZERO
+
 	# все способности и злой город разом, полминуты без сбоев
 	fresh(1)
 	for k in Tune.UPS: game.perks[k] = Tune.RANKS
 	for k in Tune.FORKS: game.perks[k] = 1
+	for k in Tune.HYBRIDS: game.perks[k] = 1
+	game.fuse.reset()
 	game.hp = game.hp_max()
 	game.shell = true
 	game.safe = 0.0

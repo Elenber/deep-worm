@@ -124,8 +124,9 @@ func step(dt: float) -> void:
 	for i in range(gems.size() - 1, -1, -1):
 		var q: Dictionary = gems[i]
 		# рядом с пастью добыча летит сама: иначе вокруг неё можно кружить вечно
-		if q.p.distance_to(g.pos) < 130.0 * scale() + g.bite_r():
-			q.p = q.p.move_toward(g.pos, 420.0 * dt)
+		var pull: float = 4.5 if g.fuse.on("magnet") and q.k in ["ore", "heart"] else 1.0
+		if q.p.distance_to(g.pos) < 130.0 * scale() * pull + g.bite_r():
+			q.p = q.p.move_toward(g.pos, 420.0 * dt * (2.0 if pull > 1.0 else 1.0))
 		if q.p.distance_to(g.pos) < g.bite_r() + 16 * scale():
 			gems.remove_at(i)
 			if q.cave.is_empty():
@@ -150,6 +151,7 @@ func take(q: Dictionary) -> void:
 	g.rec.acc.gems += 1
 	g.lesson.did("gem")
 	g.goals.did("gems")
+	g.fuse.gem()
 	var k: float = 2.0 if g.tide.phase == "raid" else 1.0
 	var shine: float = 2.0 if g.up("gem") else 1.0
 	var gave := ""

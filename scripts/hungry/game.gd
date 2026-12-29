@@ -14,6 +14,7 @@ const Deep := preload("res://scripts/hungry/deep.gd")
 const Tide := preload("res://scripts/hungry/tide.gd")
 const Goals := preload("res://scripts/hungry/goals.gd")
 const Wrath := preload("res://scripts/hungry/wrath.gd")
+const Fuse := preload("res://scripts/hungry/fuse.gd")
 const City := preload("res://scripts/hungry/city.gd")
 const Art := preload("res://scripts/art.gd")
 const C := 5
@@ -39,6 +40,7 @@ var city
 var events
 var wrath
 var vents: Vents
+var fuse: Fuse
 var rec: Record
 var lesson: Lesson
 var boss: Boss
@@ -149,6 +151,7 @@ func _ready() -> void:
 	events = Events.new(self)
 	wrath = Wrath.new(self)
 	vents = Vents.new(self)
+	fuse = Fuse.new(self)
 	rec = Record.new(self)
 	lesson = Lesson.new(self)
 	boss = Boss.new(self)
@@ -267,7 +270,14 @@ func fork_of(k: String) -> String:
 	return ""
 
 func perk_open(k: String) -> bool:
-	return up(k) < Tune.RANKS and (up(k) > 0 or organs().size() < Tune.SLOTS)
+	return up(k) < Tune.RANKS and (up(k) > 0 or fuse.cells().size() < slots())
+
+## Уровень, за который сейчас выбирают, и сколько мест на нём открыто.
+func pick_level() -> int:
+	return level - maxi(picks, 1) + 1
+
+func slots() -> int:
+	return Tune.slots(pick_level())
 
 func make_offer() -> void:
 	offer = form.offer(level - picks + 1)
@@ -283,10 +293,22 @@ func make_offer() -> void:
 	# пока есть места, всегда можно и вырастить своё, и взять новое
 	var own: Array = all.filter(func(k): return up(k) > 0)
 	var fresh: Array = all.filter(func(k): return up(k) == 0)
+	# чаще показываем тот новый орган, который сольётся с уже взятым
+	if randf() < 0.6:
+		var mates: Array = fresh.filter(func(k): return not fuse.match_for(k).is_empty())
+		if not mates.is_empty():
+			fresh.erase(mates[0])
+			fresh.push_front(mates[0])
 	var n := 1 if randf() < 0.5 else 2
 	offer = own.slice(0, n) + fresh.slice(0, 3 - n)
 	offer += (own.slice(n) + fresh.slice(3 - n)).slice(0, 3 - offer.size())
 	offer.shuffle()
+	# готовый гибрид всегда на столе, пока его не возьмут
+	var ready: Array = fuse.ready()
+	if not ready.is_empty():
+		if offer.size() > 2:
+			offer.pop_back()
+		offer.append(ready.pick_random())
 
 func ask() -> void:
 	make_offer()
@@ -314,6 +336,8 @@ func take(i: int) -> void:
 		form.take(k)
 	else:
 		perks[k] = up(k) + 1
+		if Tune.HYBRIDS.has(k):
+			fuse.fused(k)
 	match k:
 		"belly": mend(20)
 		"skin": shell = true
@@ -334,7 +358,7 @@ func city_offer() -> bool:
 	return not offer.is_empty() and offer[0].begins_with("city")
 
 func swap() -> void:
-	if choosing and Tune.UPS.has(offer[0]) and swaps > 0:
+	if choosing and offer.any(func(k): return Tune.UPS.has(k)) and swaps > 0:
 		swaps -= 1
 		rec.note("swap", {"of": offer})
 		make_offer()
@@ -496,6 +520,7 @@ func reset(from := 0) -> void:
 	hp = hp_max()
 	form.kids = []
 	form.reset()
+	fuse.reset()
 	enter_town()
 
 ## Новый город: способности и уровень остаются.
@@ -845,6 +870,7 @@ func step(dt: float) -> void:
 	step_shots(dt)
 	step_guns(dt)
 	step_roar(dt)
+	fuse.step(dt)
 	for list in [bits, pops, rings]:
 		for i in range(list.size() - 1, -1, -1):
 			list[i].l -= dt * (2.0 if list == rings else 1.0)
@@ -914,7 +940,8 @@ func move(dt: float) -> void:
 		vel = Vector2.from_angle(dir) * sp
 		ang = dir
 		if press and dashes > 0:
-			dashes -= 1
+			if leaps > 0 or not fuse.on("swift"):
+				dashes -= 1
 			form.dashed()
 			rec.acc.dash += 1
 			lesson.did("dash")
@@ -964,6 +991,7 @@ func leave_ground(boost: bool) -> void:
 	var blow: float = power() * form.slam_power()
 	vel *= (1.0 + 0.15 * form.charge) * (1.25 if boost and up("spring") else 1.0)
 	form.left_ground()
+	fuse.breached()
 	rings.append({"p": pos, "l": 1.0, "r": r})
 	city.bite(pos, r, blow * (1.5 if boost else 1.0), 0.6, 0.15)
 	if up("fault"):
@@ -1025,9 +1053,10 @@ func eat(dt: float) -> void:
 			swallow(Vector2(f.x, stand_at(f.x) - 8), 2.0 if f.car else 1.0, f.c)
 	if up("tail") and segs.size() > 0:
 		var end: Vector2 = segs[-1]
-		if map.sand or end.y < line_at(end.x):
-			var wide := r * (0.5 + 0.08 * up("tail"))
-			var got: Vector2i = city.bite(end, wide, power() * (0.4 + 0.12 * up("tail")), 0.9, 0.15)
+		var twin: bool = fuse.on("twin")
+		if map.sand or twin or end.y < line_at(end.x):
+			var wide := r * (1.0 if twin else 0.5 + 0.08 * up("tail"))
+			var got: Vector2i = city.bite(end, wide, power() * (1.0 if twin else 0.4 + 0.12 * up("tail")), 0.9, 0.15)
 			if up("leech"):
 				mend((got.x - got.y) * 0.4)
 			strike(end, wide, power())
@@ -1036,7 +1065,7 @@ func eat(dt: float) -> void:
 		spikes_cd = 0.12
 		for i in range(1, segs.size() - 1, 2):
 			if map.sand or segs[i].y < line_at(segs[i].x):
-				city.bite(segs[i], 15.0 * size(), power() * 0.16 * up("spikes"), 0.7, 0.3)
+				city.bite(segs[i], 15.0 * size(), power() * 0.16 * up("spikes") * (3.0 if was_boost and fuse.on("blade") else 1.0), 0.7, 0.3)
 			if up("saw"):
 				strike(segs[i], 20.0 * size(), power() * 0.5)
 				for f in foes.duplicate():
@@ -1070,6 +1099,8 @@ func learn(n: float) -> void:
 		mend(6)
 		rings.append({"p": pos, "l": 1.0, "r": 120.0 * size()})
 		snd.play("grow")
+		if level > 1 and Tune.SLOT_AT.has(level):
+			hud.flash("Открылось место для органа", Color("#ffd58a"))
 
 ## Новый размер.
 func grown() -> void:
@@ -1092,6 +1123,7 @@ func swallow(p: Vector2, n: float, col: Color) -> void:
 			meals = 0
 			dashes = mini(dash_max(), dashes + 1)
 	gain(n * combo_k() * tasty())
+	fuse.ate()
 	burst(p, 5, col, 220, true)
 	snd.play("eat", 0.0, minf(1.7, 0.9 + combo * 0.02) / pow(size(), 0.3))
 
@@ -1138,6 +1170,8 @@ func smash(p: Vector2, r: float, d: float, quiet := false) -> void:
 			if f.p.distance_to(p) < r + 14:
 				hurt(f, d)
 	city.bite(p, r, d, 0.6, 0.1)
+	if not quiet and fuse.on("flood"):
+		city.douse(p, r, power())
 
 func drop_bombs(dt: float) -> void:
 	bomb_cd -= dt
@@ -1274,6 +1308,8 @@ func wound(d: float, p: Vector2, by := "") -> void:
 		rings.append({"p": p, "l": 1.0, "r": 60.0 * size()})
 		say(p + Vector2(0, -24), "панцирь", Color("#a8e6f0"))
 		return
+	if fuse.blocked(p):
+		return
 	if up("rage"):
 		rage = 3.0
 	if up("quill") and quill_cd <= 0:
@@ -1291,6 +1327,8 @@ func wound(d: float, p: Vector2, by := "") -> void:
 	say(p + Vector2(0, -24), "−%d" % maxi(1, roundi(d)), Color("#ed629f"))
 	hud.pulse()
 	snd.play("hurt")
+	if hp <= 0:
+		fuse.saved()
 
 ## Рёв: раз в несколько секунд волна вокруг головы.
 func step_roar(dt: float) -> void:
@@ -1301,6 +1339,7 @@ func step_roar(dt: float) -> void:
 	roar_cd = 9.0 - up("roar")
 	var r: float = (110.0 + 18.0 * up("roar")) * sqrt(size())
 	smash(pos, r, power() * 1.5)
+	fuse.roared(r)
 	if up("echo"):
 		for i in [1, 2]:
 			later.append({"t": clock + 0.25 * i, "p": pos, "r": r * (1.0 + 0.4 * i), "d": power()})
@@ -1458,6 +1497,7 @@ func _draw() -> void:
 	boss.draw()
 	form.draw()
 	draw_worm()
+	fuse.draw()
 	tide.draw()
 	for b in shots:
 		if b.has("boom"):

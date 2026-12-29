@@ -349,6 +349,16 @@ func bite(p: Vector2, r: float, dmg: float, part: float, pause: float) -> Vector
 				g.chip(near.x, near.y, b.k)
 	return Vector2i(hit, held)
 
+## Едкая слюна на все этажи в круге.
+func douse(p: Vector2, r: float, a: float) -> void:
+	for c in cols:
+		if absf(c.x - p.x) > r + BW / 2:
+			continue
+		for b in c.list:
+			if not b.armor and b.k != 5 and absf(b.y - BH / 2 - p.y) < r + BH / 2:
+				b.acid = maxf(b.acid, a)
+				c.still = false
+
 ## Все стены лежат в одной картинке walls.png (её собирает tools/pack_walls.py): так сотни этажей рисуются за один проход.
 ## Стены в ней светлые, цвет даёт краска города. Ячейка: столбец и ряд.
 const CELL := Vector2(128, 112)

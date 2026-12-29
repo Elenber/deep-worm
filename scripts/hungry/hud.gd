@@ -272,29 +272,51 @@ func show_choice() -> void:
 	choice_t = 0.9 if g.form_offer() or fork else 0.45
 	var trip: bool = g.city_offer()
 	var big: bool = g.form_offer() or trip or fork
-	var full: int = g.organs().size()
-	choice_title.text = "Куда ползём?" if trip else "%s: одно из двух, навсегда" % Tune.UPS[parent_of(g.offer[0])].n if fork else ("Выбери форму" if g.form.kind == "" else "%s: как расти дальше?" % Tune.FORMS[g.form.kind].n) if big else "Уровень %d · органы %d из %d" % [g.level - g.picks + 1, full, Tune.SLOTS]
+	var full: int = g.fuse.cells().size()
+	var slots: int = g.slots()
+	var more: String = " · новое место на %d уровне" % Tune.SLOT_AT[slots] if slots < Tune.SLOT_AT.size() else ""
+	choice_title.text = "Куда ползём?" if trip else "%s: одно из двух, навсегда" % Tune.UPS[parent_of(g.offer[0])].n if fork else ("Выбери форму" if g.form.kind == "" else "%s: как расти дальше?" % Tune.FORMS[g.form.kind].n) if big else "Уровень %d · органы %d из %d%s" % [g.pick_level(), full, slots, more]
 	for i in g.offer.size():
 		var k: String = g.offer[i]
 		var town: int = int(k.trim_prefix("city")) if trip else 0
-		var u: Dictionary = Tune.CITIES[town] if trip else Tune.FORKS[k] if fork else g.form.info(k) if big else Tune.UPS[k]
+		var u: Dictionary = Tune.CITIES[town] if trip else Tune.FORKS[k] if fork else g.form.info(k) if big else Tune.organ(k)
+		var mix := Tune.HYBRIDS.has(k)
 		var b := button("", 16)
-		b.custom_minimum_size = Vector2(230 if g.offer.size() > 3 else 300, 340) if big else Vector2(290, 270)
+		b.custom_minimum_size = Vector2(230 if g.offer.size() > 3 else 300, 340) if big else Vector2(290, 290)
 		b.focus_mode = Control.FOCUS_NONE
 		var lvl: int = g.up(k)
 		var fresh := not big and lvl == 0
-		if big or fresh:
+		if mix:
+			b.add_theme_stylebox_override("normal", style(Color("#4a3a5e"), Color("#ffd58a")))
+		elif big or fresh:
 			b.add_theme_stylebox_override("normal", style(Color("#2d3258"), Color("#ffd58a")))
 		b.pressed.connect(func(): if choice_t <= 0: g.take(i))
 		var v := column(b)
-		v.add_child(postcard(town) if trip else picture(u.art, 120 if big else 84))
+		v.add_child(postcard(town) if trip else pair(Tune.HYBRIDS[k].of) if mix else picture(u.art, 120 if big else 84))
 		v.add_child(text(u.n, 18 if trip and g.offer.size() > 3 else 24, INK))
 		v.add_child(plain(u.rule if trip else u.d if big or fresh else u.r[0].to_upper() + u.r.substr(1) + "." + (" Дальше развилка." if lvl == Tune.FORK_AT - 1 else ""), 17 if trip else 18))
-		v.add_child(text(u.gate.t if trip and u.has("gate") else "Убей Царь-червя" if trip else u.where if big else ("новый орган: последнее место" if full == Tune.SLOTS - 1 else "новый орган") if fresh else "●".repeat(lvl) + "○".repeat(Tune.RANKS - lvl), 16, Color("#ffd58a") if big or fresh else ACC))
+		v.add_child(text(u.gate.t if trip and u.has("gate") else "Убей Царь-червя" if trip else u.where if big else "ГИБРИД · освободит место" if mix else ("новый орган: последнее место" if full == slots - 1 else "новый орган") if fresh else "●".repeat(lvl) + "○".repeat(Tune.RANKS - lvl), 16, Color("#ffd58a") if big or fresh else ACC))
+		var tip: String = "" if big or mix else g.fuse.hint(k)
+		if tip != "":
+			var l := text(tip, 14, Color("#ffb3d1"))
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			v.add_child(l)
 		v.add_child(text(str(i + 1), 15, DIM))
 		choice_row.add_child(b)
 	reroll.visible = g.swaps > 0 and not big
 	reroll.text = "Другие три (R): осталось %d" % g.swaps
+
+## Картинки двух органов рядом: из чего сложен гибрид.
+func pair(of: Array) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for i in 2:
+		if i == 1:
+			h.add_child(text("+", 30, Color("#ffd58a")))
+		var pic := picture(Tune.organ(g.fork_of(of[i])).art, 84)
+		pic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h.add_child(pic)
+	return h
 
 func parent_of(f: String) -> String:
 	for k in Tune.UPS:
@@ -520,18 +542,34 @@ func draw_anger() -> void:
 			bar.draw_circle(c, 8.5 * k, hot)
 	put("злость" if a < 5 else "злость ×%d" % int(a), 168, 66, 160, 15, RED if a >= 1 else DIM, HORIZONTAL_ALIGNMENT_LEFT)
 
-## Шесть мест под органы слева: ранг цифрой, у выбравшего развилку золотая рамка и её картинка.
+## Места под органы слева: ранг цифрой, у выбравшего развилку золотая рамка и её картинка.
+## У гибрида в месте два органа, у закрытого места — уровень, на котором оно откроется.
 func draw_perks() -> void:
-	var own: Array = g.organs()
-	for i in Tune.SLOTS:
+	var own: Array = g.fuse.cells()
+	var open: int = maxi(own.size(), Tune.slots(g.level))
+	for i in maxi(own.size(), Tune.SLOT_AT.size()):
 		var at := Vector2(22, 86 + i * 34)
 		var sz := Vector2(38, 28)
+		if i >= open:
+			if i == open:   # видно только ближайшее закрытое место
+				bar.draw_rect(Rect2(at, sz), Color(BG, 0.4))
+				put("ур %d" % Tune.SLOT_AT[i], at.x, at.y + 19, sz.x, 12, DIM)
+			break
 		bar.draw_rect(Rect2(at, sz), Color(BG, 0.7))
-		var fork: String = g.fork_of(own[i]) if i < own.size() else ""
+		if i < own.size() and own[i].size() > 1:
+			bar.draw_rect(Rect2(at, sz), Color("#4a3a5e"))
+			bar.draw_rect(Rect2(at, sz), Color("#ffb3d1"), false, 2.0)
+			for n in 2:
+				var ht := Art.tex(Tune.organ(g.fork_of(own[i][n])).art)
+				if ht:
+					var hs: Vector2 = ht.get_size() * minf(17.0 / ht.get_width(), 22.0 / ht.get_height())
+					bar.draw_texture_rect(ht, Rect2(at + Vector2(10 + 18 * n, 14) - hs / 2, hs), false)
+			continue
+		var fork: String = g.fork_of(own[i][0]) if i < own.size() else ""
 		bar.draw_rect(Rect2(at, sz), Color("#ffd58a") if fork != "" else Color(EDGE, 0.8), false, 2.0)
 		if i >= own.size():
 			continue
-		var k: String = own[i]
+		var k: String = own[i][0]
 		var t := Art.tex(Tune.organ(fork if fork != "" else k).art)
 		if t:
 			var h: float = minf(24.0, 32.0 * t.get_height() / t.get_width())
