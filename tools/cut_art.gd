@@ -12,6 +12,11 @@ const SHEETS := {
 	"pump": [2, 1, "pump,pump_open"],
 	"tendril": [2, 2, "arm_tip,arm_tip_hot,-,-"],
 	"links": [2, 1, "arm_link,arm_link_weak"],
+	"deep": [4, 2, "ore,core,heart,cocoon,beetle,grub,grub_seg,lava"],
+	"organs": [4, 2, "seg_acid,seg_belly,seg_jaw,seg_wings,seg_horn,seg_slam,seg_ore,seg_quake"],
+	"forks": [4, 2, "seg_mill,seg_quill,seg_whip,seg_leech,seg_fear,seg_spring,seg_carpet,seg_huge"],
+	"foes": [4, 2, "queen,queen_seg,queen_weak,queen_tail,king,hunter,hunter_seg,hunter_tail"],
+	"traffic": [4, 2, "truck,tanker,loco,wagon,ship_bow,ship_hold,ship_stern,tent"],
 }
 const SCENES := ["backdrop", "backdrop_deep", "menu"]
 const OUT := "res://assets/art/"

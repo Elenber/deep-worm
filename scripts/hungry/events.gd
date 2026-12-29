@@ -2,7 +2,7 @@ extends RefCounted
 ## События захода: колонна, поезд, ярмарка, корабль. Съел всё целиком — получи корм и здоровье.
 
 const Tune := preload("res://scripts/hungry/tune.gd")
-const INK := Color("#191b32")
+const WIDE := {"truck": 62.0, "tanker": 68.0, "loco": 84.0, "wagon": 82.0, "ship": 71.0, "tent": 76.0}   # ширина картинок
 const RED := Color("#ed629f")
 
 var g
@@ -120,72 +120,23 @@ func label() -> String:
 	return "%s: %d из %d" % [Tune.EVENTS[cur.k].n, cur.eaten, cur.total]
 
 # ---------- отрисовка ----------
-func draw(ci: CanvasItem) -> void:
+func draw() -> void:
+	# корпус корабля цельный: на склоне все секции стоят на одной высоте
+	var deck := 0.0
 	for c in cars:
-		ci.draw_set_transform(c.p, 0, Vector2(c.dir, 1))
-		var body: Color = Color.WHITE if c.hit > 0 else c.c
+		deck += c.p.y / cars.size()
+	for c in cars:
+		var at: Vector2 = c.p + Vector2(0, 2)
+		var art: String = c.k
+		var tint := Color.WHITE
 		match c.k:
-			"truck":
-				block(ci, -28, -24, 38, 19, body)
-				block(ci, 11, -18, 16, 13, Color("#565f8f"))
-				ci.draw_rect(Rect2(18, -15, 7, 5), Color("#a8e6f0"))
-				wheels(ci, [-20, -8, 18])
-			"tanker":
-				ci.draw_circle(Vector2(-22, -14), 11, INK)
-				ci.draw_circle(Vector2(4, -14), 11, INK)
-				ci.draw_rect(Rect2(-22, -25, 26, 22), INK)
-				var col := Color.WHITE if c.hit > 0 else RED.lerp(Color("#ffb347"), 0.5 + 0.5 * sin(g.now * 8))
-				ci.draw_circle(Vector2(-22, -14), 9, col)
-				ci.draw_circle(Vector2(4, -14), 9, col)
-				ci.draw_rect(Rect2(-22, -23, 26, 18), col)
-				ci.draw_colored_polygon(PackedVector2Array([Vector2(-9, -21), Vector2(-15, -9), Vector2(-3, -9)]), INK)
-				block(ci, 13, -18, 15, 13, Color("#565f8f"))
-				ci.draw_rect(Rect2(19, -15, 7, 5), Color("#a8e6f0"))
-				wheels(ci, [-20, -8, 20])
-			"loco":
-				block(ci, -36, -34, 30, 28, Color.WHITE if c.hit > 0 else RED)
-				block(ci, -8, -25, 38, 19, Color("#565f8f"))
-				ci.draw_colored_polygon(PackedVector2Array([Vector2(30, -25), Vector2(42, -5), Vector2(30, -5)]), INK)
-				ci.draw_rect(Rect2(-30, -29, 16, 9), Color("#ffe2a6"))
-				block(ci, 12, -36, 9, 12, Color("#565f8f"))
-				ci.draw_circle(Vector2(33, -14), 4, Color("#ffe2a6"))
-				wheels(ci, [-28, -14, 2, 18])
-			"wagon":
-				ci.draw_rect(Rect2(34, -9, 14, 3), INK)
-				block(ci, -36, -30, 70, 24, body)
-				for k in 4:
-					ci.draw_rect(Rect2(-29 + k * 16, -25, 9, 9), Color("#565f8f"))
-				wheels(ci, [-26, -13, 13, 26])
 			"ship":
 				# корпус из пяти секций: нос, три трюма с контейнерами, корма с рубкой
-				var hull := Color.WHITE if c.hit > 0 else Color("#8c4a5e")
-				if c.i == 0:
-					ci.draw_colored_polygon(PackedVector2Array([Vector2(-37, -36), Vector2(48, -40), Vector2(22, 2), Vector2(-37, 2)]), INK)
-					ci.draw_colored_polygon(PackedVector2Array([Vector2(-37, -33), Vector2(43, -37), Vector2(20, -1), Vector2(-37, -1)]), hull)
-				else:
-					ci.draw_rect(Rect2(-37, -32, 74, 34), INK)
-					ci.draw_rect(Rect2(-37, -29, 74, 28), hull)
-				ci.draw_rect(Rect2(-37, -10, 60 if c.i == 0 else 74, 3), Color("#f1e4d8"))
-				if c.i == 4:
-					block(ci, -26, -70, 40, 38, Color("#f1e4d8"))
-					ci.draw_rect(Rect2(-20, -64, 28, 9), Color("#a8e6f0"))
-				elif c.i > 0:
-					block(ci, -32, -52, 30, 20, body)
-					block(ci, 2, -52, 30, 20, Color("#6f9fb0") if c.i % 2 else Color("#d9b36a"))
-			"tent":
-				block(ci, -28, -20, 56, 20, body)
-				ci.draw_colored_polygon(PackedVector2Array([Vector2(-36, -19), Vector2(0, -44), Vector2(36, -19)]), INK)
-				ci.draw_colored_polygon(PackedVector2Array([Vector2(-31, -21), Vector2(0, -41), Vector2(31, -21)]), RED if c.hit <= 0 else Color.WHITE)
-				ci.draw_colored_polygon(PackedVector2Array([Vector2(-11, -21), Vector2(0, -41), Vector2(11, -21)]), Color("#f1f0e8"))
-				ci.draw_rect(Rect2(-8, -15, 16, 15), INK)
-	ci.draw_set_transform(Vector2.ZERO)
-
-func block(ci: CanvasItem, x: float, y: float, w: float, h: float, col: Color) -> void:
-	ci.draw_rect(Rect2(x - 2, y - 2, w + 4, h + 4), INK)
-	ci.draw_rect(Rect2(x, y, w, h), col)
-	ci.draw_rect(Rect2(x, y + h - 4, w, 4), col.darkened(0.2))
-
-func wheels(ci: CanvasItem, at: Array) -> void:
-	for x in at:
-		ci.draw_circle(Vector2(x, -4), 5, INK)
-		ci.draw_circle(Vector2(x, -4), 2, Color("#a7aecf"))
+				art = "ship_bow" if c.i == 0 else "ship_stern" if c.i == 4 else "ship_hold"
+				at.y = deck + 6
+			"truck", "wagon":
+				tint = Color.WHITE.lerp(c.c, 0.4)
+			"tanker":
+				var k: float = 1.15 + 0.2 * sin(g.now * 8)
+				tint = Color(k, k, k)
+		g.part(art, at, WIDE[c.k], 0, true, Color(2.4, 2.4, 2.4) if c.hit > 0 else tint, Vector2(c.dir, 1))

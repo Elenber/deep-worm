@@ -159,15 +159,14 @@ func bite(p: Vector2, r: float, dmg: float) -> void:
 			g.snd.play("boom")
 
 func draw() -> void:
-	var steel := Color(0.62, 0.52, 0.86)
+	var steel := Color(1.3, 1.25, 1.45)   # темнее под землёй их не видно
 	for h in hunters:
 		var tint: Color = Color(2.4, 2.4, 2.4) if h.hit > 0 else steel
 		for i in range(h.segs.size() - 1, -1, -1):
 			var lead: Vector2 = h.p if i == 0 else h.segs[i - 1]
 			var a: float = (lead - h.segs[i]).angle()
-			g.part("tail" if i == h.segs.size() - 1 else "seg_armor", h.segs[i], 27, a, false, tint, Vector2(1, -1.0 if cos(a) < 0 else 1.0))
-		g.part("head_drill", h.p + Vector2.from_angle(h.a) * 6, 40, h.a, false, tint, Vector2(1, -1.0 if cos(h.a) < 0 else 1.0))
-		g.draw_circle(h.p + Vector2.from_angle(h.a) * 2 + Vector2(0, -5), 3.0, RED)
+			g.part("hunter_tail" if i == h.segs.size() - 1 else "hunter_seg", h.segs[i], 34, a, false, tint, Vector2(1, -1.0 if cos(a) < 0 else 1.0))
+		g.part("hunter", h.p + Vector2.from_angle(h.a) * 8, 52, h.a, false, tint, Vector2(1, -1.0 if cos(h.a) < 0 else 1.0))
 		if h.hp < h.max:
 			g.draw_rect(Rect2(h.p + Vector2(-17, -30), Vector2(34, 5)), INK)
 			g.draw_rect(Rect2(h.p + Vector2(-16, -29), Vector2(32 * h.hp / h.max, 3)), RED)

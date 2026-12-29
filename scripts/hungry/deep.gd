@@ -345,17 +345,9 @@ func draw(x0: float, x1: float) -> void:
 		elif p >= Tune.LAVA.boil:
 			var a: float = 0.3 + 0.3 * sin(g.now * 22)
 			g.draw_rect(Rect2(v.p.x - w, line - 40, w * 2, v.p.y - line + 40), Color(1.0, 0.45, 0.2, a))
-		var pts := PackedVector2Array()
-		var core := PackedVector2Array()
-		for i in 22:
-			var a := TAU * i / 22
-			var r: float = v.r * (1.0 + 0.06 * sin(a * 5 + g.now * 3 + v.off))
-			pts.append(v.p + Vector2.from_angle(a) * (r + 7))
-			core.append(v.p + Vector2.from_angle(a) * r)
-		g.draw_colored_polygon(pts, INK)
-		g.draw_colored_polygon(core, Color("#d9482b"))
-		g.draw_circle(v.p, v.r * 0.72, Color("#ff8a35"))
-		g.draw_circle(v.p + Vector2(4 * sin(g.now * 2), 0), v.r * 0.42, Color("#ffe08a"))
+		g.draw_circle(v.p, v.r * (1.35 + 0.05 * sin(g.now * 3 + v.off)), Color(1.0, 0.45, 0.2, 0.16))
+		var hot: float = 1.0 + 0.12 * sin(g.now * 3 + v.off) + (0.35 if p >= Tune.LAVA.boil else 0.0)
+		g.part("lava", v.p, (v.r + 12) * 2, 0.08 * sin(g.now * 0.6 + v.off), false, Color(hot, hot, hot))
 		for i in 4:
 			var t: float = fmod(g.now * 0.7 + i * 0.27, 1.0)
 			g.draw_circle(v.p + Vector2(sin(i * 2.4 + v.off) * v.r * 0.6, v.r * (0.5 - t)), 7 * (1 - t) + 1, Color("#ffd58a"))
@@ -371,72 +363,26 @@ func gem(q: Dictionary, s: float) -> void:
 	var p: Vector2 = q.p + Vector2(0, 3 * sin(g.now * 2.5 + q.p.x))
 	var glow := 0.16 + 0.07 * sin(g.now * 4 + q.p.x)
 	g.draw_circle(p, 34 * s, Color(c, glow))
-	match q.k:
-		"cocoon":
-			g.draw_set_transform(p, 0.12 * sin(g.now * 3), Vector2(0.75, 1.1) * s)
-			g.draw_circle(Vector2.ZERO, 24, INK)
-			g.draw_circle(Vector2.ZERO, 20.5, c)
-			for i in 3:
-				g.draw_line(Vector2(-18, -10 + 10 * i), Vector2(18, -5 + 10 * i), c.darkened(0.3), 3)
-			g.draw_circle(Vector2(-7, -9), 4.5, Color.WHITE)
-		"heart":
-			g.draw_set_transform(p, 0, Vector2(s, s) * (1.0 + 0.08 * sin(g.now * 6)))
-			for k in [[3.5, INK], [0.0, c]]:
-				g.draw_circle(Vector2(-6, -4), 8 + k[0], k[1])
-				g.draw_circle(Vector2(6, -4), 8 + k[0], k[1])
-				g.draw_colored_polygon(PackedVector2Array([Vector2(-13.5 - k[0], -1), Vector2(13.5 + k[0], -1), Vector2(0, 15 + k[0] * 1.4)]), k[1])
-			g.draw_circle(Vector2(-7, -6), 2.5, Color.WHITE)
-		_:
-			g.draw_set_transform(p, 0, Vector2(s, s))
-			var big := 1.35 if q.k == "core" else 1.0
-			var out := PackedVector2Array([Vector2(0, -20), Vector2(14, -6), Vector2(9, 15), Vector2(-9, 15), Vector2(-14, -6)])
-			var inn := PackedVector2Array([Vector2(0, -15), Vector2(10, -4.5), Vector2(6.5, 11.5), Vector2(-6.5, 11.5), Vector2(-10, -4.5)])
-			for i in 5:
-				out[i] *= big
-				inn[i] *= big
-			g.draw_colored_polygon(out, INK)
-			g.draw_colored_polygon(inn, c)
-			g.draw_colored_polygon(PackedVector2Array([inn[0], inn[1], Vector2.ZERO]), c.lightened(0.55))
-			g.draw_colored_polygon(PackedVector2Array([inn[2], inn[3], Vector2.ZERO]), c.darkened(0.3))
-	g.draw_set_transform(Vector2.ZERO)
+	var wide: float = {"cocoon": 38.0, "heart": 34.0, "core": 46.0}.get(q.k, 38.0) * s
+	if q.k == "heart":
+		wide *= 1.0 + 0.08 * sin(g.now * 6)
+	g.part(q.k, p, wide, 0.12 * sin(g.now * 3) if q.k == "cocoon" else 0.0)
 
 func body(b: Dictionary, s: float) -> void:
 	var white: bool = b.hit > 0
 	var asleep: bool = b.mode in ["sleep", "home"]
+	var tone := Color(2.2, 2.2, 2.2) if white else Color(0.8, 0.8, 0.9) if asleep else Color.WHITE
+	var side := Vector2(1, -1.0 if cos(b.a) < 0 else 1.0)
 	if b.k == "grub":
-		var c := Color.WHITE if white else Color("#e8b7c8")
 		for i in range(b.segs.size() - 1, -1, -1):
-			g.draw_circle(b.segs[i], (11.0 - i * 1.6) * s, INK)
-			g.draw_circle(b.segs[i], (8.4 - i * 1.4) * s, c.darkened(0.08 * i))
-		g.draw_circle(b.p, 13 * s, INK)
-		g.draw_circle(b.p, 10 * s, c)
-		var f := Vector2.from_angle(b.a)
-		for k in [-1, 1]:
-			var side: Vector2 = f.orthogonal() * k
-			g.draw_line(b.p + (f * 8 + side * 5) * s, b.p + (f * 18 + side * 3) * s, INK, 4 * s)
-			g.draw_circle(b.p + (f * 4 + side * 4.5) * s, 2.4 * s, INK if asleep else RED)
+			var lead: Vector2 = b.p if i == 0 else b.segs[i - 1]
+			g.part("grub_seg", b.segs[i], (27.0 - i * 3.6) * s, (lead - b.segs[i]).angle(), false, tone)
+		g.part("grub", b.p, 34 * s, b.a, false, tone, side)
 	else:
 		if b.mode == "mark":
 			g.draw_line(b.p, b.p + Vector2.from_angle(b.a) * 480, Color(RED, 0.25 + 0.2 * sin(g.now * 30)), 22 * s)
-		g.draw_set_transform(b.p, b.a, Vector2(s, s * (-1.0 if cos(b.a) < 0 else 1.0)))
-		var shell := Color.WHITE if white else Color("#5b5f9c")
-		for i in 3:
-			var x := -20.0 + 18 * i
-			var swing := 6 * sin(g.now * 12 + i * 2) if not asleep else 0.0
-			for k in [-1, 1]:
-				g.draw_line(Vector2(x, 14 * k), Vector2(x + swing, 36 * k), INK, 6)
-		for k in [-1, 1]:
-			g.draw_polyline(PackedVector2Array([Vector2(26, 10 * k), Vector2(50, 17 * k), Vector2(60, 4 * k)]), INK, 10)
-			g.draw_polyline(PackedVector2Array([Vector2(26, 10 * k), Vector2(49, 16 * k), Vector2(57, 5 * k)]), GOLD, 5)
-		g.draw_circle(Vector2(-8, 0), 32, INK)
-		g.draw_circle(Vector2(-8, 0), 28, shell)
-		g.draw_line(Vector2(-36, 0), Vector2(18, 0), INK, 4)
-		g.draw_circle(Vector2(-14, -13), 6, shell.lightened(0.35))
-		g.draw_circle(Vector2(24, 0), 17, INK)
-		g.draw_circle(Vector2(24, 0), 13.5, shell.darkened(0.25) if not white else shell)
-		for k in [-1, 1]:
-			g.draw_circle(Vector2(30, 6 * k), 3.6, INK if asleep else RED)
-		g.draw_set_transform(Vector2.ZERO)
+		# бежит вразвалку: лапы на картинке не двигаются
+		g.part("beetle", b.p + Vector2.from_angle(b.a) * 8 * s, 104 * s, b.a + (0.0 if asleep else 0.07 * sin(g.now * 14)), false, tone * Color(1.4, 1.4, 1.5), side)
 	if b.hp < b.max:
 		g.draw_rect(Rect2(b.p + Vector2(-25, -46) * s, Vector2(50, 7) * s), INK)
 		g.draw_rect(Rect2(b.p + Vector2(-23, -44.5) * s, Vector2(46 * maxf(0.0, b.hp) / b.max, 4) * s), RED)

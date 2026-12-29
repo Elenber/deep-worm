@@ -197,18 +197,16 @@ func draw() -> void:
 	if mode == "mark":
 		var to := p + Vector2.from_angle(a) * 1000
 		g.draw_line(p, to, Color(RED, 0.25 + 0.25 * sin(g.now * 30)), 26)
-	var body := Color(2.2, 2.2, 2.2) if hit > 0 else Color(0.78, 0.55, 0.85)
+	var king: bool = g.map.has("capital")
+	var white := Color(2.4, 2.4, 2.4)
+	var body := white if hit > 0 else Color(1.5, 1.3, 1.0) if king else Color(1.3, 1.2, 1.5)
 	for i in range(segs.size() - 1, -1, -1):
 		var ahead: Vector2 = p if i == 0 else segs[i - 1]
 		var q: float = (ahead - segs[i]).angle()
+		var flip := Vector2(1, -1.0 if cos(q) < 0 else 1.0)
 		var weak := i >= segs.size() - 3
 		if weak:
 			g.draw_circle(segs[i], 30 + 4 * sin(g.now * 9 + i), Color(GOLD, 0.35))
-		g.part("tail" if i == segs.size() - 1 else "seg_armor", segs[i], 58, q, false, Color(1.5, 1.2, 0.7) if weak and hit <= 0 else body, Vector2(1, -1.0 if cos(q) < 0 else 1.0))
-	g.part("head_ram", p + Vector2.from_angle(a) * 12, 92, a, false, body, Vector2(1, -1.0 if cos(a) < 0 else 1.0))
-	# корона
-	g.draw_set_transform(p, a + (PI if cos(a) < 0 else 0.0))
-	var pts := PackedVector2Array([Vector2(-24, -30), Vector2(-28, -56), Vector2(-14, -42), Vector2(0, -62), Vector2(14, -42), Vector2(28, -56), Vector2(24, -30)])
-	g.draw_colored_polygon(pts, GOLD)
-	g.draw_polyline(pts + PackedVector2Array([pts[0]]), Color("#191b32"), 3)
-	g.draw_set_transform(Vector2.ZERO)
+		var art := "queen_tail" if i == segs.size() - 1 else "queen_weak" if weak else "queen_seg"
+		g.part(art, segs[i], 60, q, false, white if hit > 0 else Color(1.25, 1.2, 1.2) if weak else body, flip, 36)
+	g.part("king" if king else "queen", p + Vector2.from_angle(a) * 12, 108, a, false, white if hit > 0 else Color(1.15, 1.15, 1.15), Vector2(1, -1.0 if cos(a) < 0 else 1.0), 80)

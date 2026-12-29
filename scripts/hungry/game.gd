@@ -1451,7 +1451,7 @@ func _draw() -> void:
 			continue
 		var tint := Color(2.4, 2.4, 2.4) if f.hit > 0 else Color.WHITE
 		part(f.k, f.p + Vector2(0, 2), Tune.FOES[f.k].w, 0, f.k != "drone", tint, Vector2(f.side, 1))
-	events.draw(self)
+	events.draw()
 	wrath.draw()
 	boss.draw()
 	form.draw()
