@@ -35,10 +35,12 @@ var pause: Control
 var recap
 var red := 0.0
 var msg_t := 0.0
+var aims
 var cards := {}
 
 func setup(game) -> void:
 	g = game
+	aims = preload("res://scripts/hungry/aims.gd").new(self)
 	var root: Control = full(Control.new())
 	root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -51,6 +53,7 @@ func setup(game) -> void:
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar.draw.connect(draw_bar)
 	run.add_child(bar)
+	run.add_child(aims.pane)
 	msg = text("", 46, ACC)
 	msg.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	place(msg, 0.24)
@@ -447,6 +450,7 @@ func tick(dt: float) -> void:
 	elif g.town > 0 and g.town_time < 12:
 		tip.text = g.map.rule
 	bar.queue_redraw()
+	aims.tick(dt)
 
 ## Сверху одна полоска времени, под ней рост; по бокам город и корм.
 func draw_bar() -> void:
@@ -468,22 +472,15 @@ func draw_bar() -> void:
 	bar.draw_rect(Rect2(x, 51, wd * clampf(g.xp / g.need(), 0, 1), 8), Color("#ffd58a"))
 	put("Уровень %d · %s%s" % [g.level, Tune.NAMES[n], " · " + g.form.title() if g.form.kind != "" else ""], x, 82, wd, 17, INK)
 	var y := 106.0
-	var aim: String = g.goals.label()
-	if aim != "":
-		put(aim, x, y, wd, 19, ACC)
-		y += 25
-		var to = g.goals.mark()
-		if to != null:
-			arrow(to, ACC)
+	aims.intro()
+	var to = g.goals.mark()
+	if to != null:
+		arrow(to, ACC, true)
 	var storm: String = g.tide.label()
 	if storm != "":
 		put(storm, x, y, wd, 19, RED if g.tide.phase == "raid" else Color("#ff9f43"))
 		y += 25
 		edges(0.12 + 0.06 * sin(g.now * 5))
-	var ev: String = g.events.label()
-	if ev != "":
-		put(ev, x, y, wd, 17, Color("#ffd58a"))
-		y += 24
 	if g.boss.on:
 		bar.draw_rect(Rect2(x - 4, y - 12, wd + 8, 20), BG)
 		bar.draw_rect(Rect2(x, y - 8, wd * g.boss.hp / g.boss.top, 12), RED)
@@ -493,7 +490,6 @@ func draw_bar() -> void:
 	if at != null:
 		arrow(at)
 	draw_map(W)
-	put(g.goal_text(), 24, 38, x - 36, 16, INK, HORIZONTAL_ALIGNMENT_LEFT)
 	if not g.lesson.on:
 		draw_anger()
 	draw_perks()
@@ -513,8 +509,8 @@ func edges(a: float) -> void:
 	for q in [[Vector2(0, 0), Vector2(0, H), Vector2(110, H), Vector2(110, 0)], [Vector2(W, 0), Vector2(W, H), Vector2(W - 110, H), Vector2(W - 110, 0)]]:
 		bar.draw_polygon(PackedVector2Array(q), PackedColorArray([on, on, no, no]))
 
-## Событие за краем экрана: стрелка в его сторону.
-func arrow(at: Vector2, col := Color("#ffd58a")) -> void:
+## Событие за краем экрана: стрелка в его сторону. near — отметить цель и когда она на экране.
+func arrow(at: Vector2, col := Color("#ffd58a"), near := false) -> void:
 	var p: Vector2 = (at - g.cam.position) * g.cam.zoom.x + bar.size / 2
 	if p.x > 30 and p.x < bar.size.x - 30:
 		if p.y > bar.size.y - 50:
@@ -522,9 +518,13 @@ func arrow(at: Vector2, col := Color("#ffd58a")) -> void:
 			var low := Vector2(p.x, bar.size.y - 74 + 5 * sin(g.now * 9))
 			for s in [18.0, 13.0]:
 				bar.draw_colored_polygon(PackedVector2Array([low + Vector2(0, s), low + Vector2(-s, -s * 0.7), low + Vector2(s, -s * 0.7)]), BG if s > 14 else col)
+		elif near and p.y > 130:
+			var top := p + Vector2(0, -46 + 5 * sin(g.now * 9))
+			for s in [15.0, 10.0]:
+				bar.draw_colored_polygon(PackedVector2Array([top + Vector2(0, s), top + Vector2(-s, -s * 0.7), top + Vector2(s, -s * 0.7)]), BG if s > 12 else col)
 		return
 	var dir := -1.0 if p.x < 30 else 1.0
-	var tip := Vector2(34 if dir < 0 else bar.size.x - 34, clampf(p.y, 130, bar.size.y - 80))
+	var tip := Vector2(34 if dir < 0 else bar.size.x - 34, clampf(p.y, 130 if dir < 0 else minf(aims.low + 24, bar.size.y - 90), bar.size.y - 80))
 	tip.x += dir * 5 * sin(g.now * 9)
 	for s in [18.0, 13.0]:
 		bar.draw_colored_polygon(PackedVector2Array([tip + Vector2(dir * s, 0), tip + Vector2(-dir * s * 0.7, -s), tip + Vector2(-dir * s * 0.7, s)]), BG if s > 14 else col)
@@ -533,14 +533,14 @@ func arrow(at: Vector2, col := Color("#ffd58a")) -> void:
 func draw_anger() -> void:
 	var a: float = g.wrath.anger
 	for i in 5:
-		var c := Vector2(34 + i * 26, 60)
+		var c := Vector2(34 + i * 26, 32)
 		bar.draw_circle(c, 11, BG)
 		bar.draw_circle(c, 8.5, EDGE)
 		var k := clampf(a - i, 0, 1)
 		if k > 0:
 			var hot := RED.lerp(Color("#ffb347"), 0.35 + 0.35 * sin(g.now * 7 + i)) if a >= 5 else RED
 			bar.draw_circle(c, 8.5 * k, hot)
-	put("злость" if a < 5 else "злость ×%d" % int(a), 168, 66, 160, 15, RED if a >= 1 else DIM, HORIZONTAL_ALIGNMENT_LEFT)
+	put("злость" if a < 5 else "злость ×%d" % int(a), 168, 38, 160, 15, RED if a >= 1 else DIM, HORIZONTAL_ALIGNMENT_LEFT)
 
 ## Места под органы слева: ранг цифрой, у выбравшего развилку золотая рамка и её картинка.
 ## У гибрида в месте два органа, у закрытого места — уровень, на котором оно откроется.
@@ -548,7 +548,7 @@ func draw_perks() -> void:
 	var own: Array = g.fuse.cells()
 	var open: int = maxi(own.size(), Tune.slots(g.level))
 	for i in maxi(own.size(), Tune.SLOT_AT.size()):
-		var at := Vector2(22, 86 + i * 34)
+		var at := Vector2(22, 58 + i * 34)
 		var sz := Vector2(38, 28)
 		if i >= open:
 			if i == open:   # видно только ближайшее закрытое место

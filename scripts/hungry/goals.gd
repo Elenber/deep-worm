@@ -9,7 +9,7 @@ const LIST := {
 	"fell": {"up": true, "t": "Обрушь дома", "n": 4, "add": 2},
 	"folk": {"up": true, "t": "Съешь людей и машины", "n": 25, "add": 12},
 	"combo": {"up": true, "t": "Набери серию в одном полёте", "n": 15, "add": 6},
-	"gems": {"up": false, "t": "Собери самородки в глубине", "n": 4, "add": 1},
+	"gems": {"up": false, "t": "Собери самородки", "n": 4, "add": 1},
 	"beasts": {"up": false, "t": "Съешь жителей лакун", "n": 4, "add": 2},
 	"nest": {"up": false, "t": "Разори лакуну", "n": 1, "add": 0},
 	"cocoon": {"up": false, "t": "Достань кокон из-под сторожа", "n": 1, "add": 0},
@@ -23,6 +23,7 @@ var done := 0
 var last := ""
 var before := 0
 var rest := 0.0
+var born := -99.0          # когда выдано: панель подсвечивает новое задание
 
 func _init(game) -> void:
 	g = game
@@ -45,6 +46,7 @@ func next() -> void:
 	have = 0
 	want = LIST[key].n + LIST[key].add * (done / 2)
 	before = counter()
+	born = g.now
 	g.snd.play("click")
 
 ## Верхние цели считаются по счёту города.
@@ -79,11 +81,8 @@ func win() -> void:
 	g.mend(Tune.GOAL.heal)
 	if done % 4 == 0:
 		g.swaps += 1
-	g.hud.flash("Цель выполнена! +%d здоровья" % Tune.GOAL.heal, Color("#ffd58a"))
+	g.hud.flash("Задание выполнено! +%d здоровья" % Tune.GOAL.heal, Color("#ffd58a"))
 	g.snd.play("unlock")
-
-func label() -> String:
-	return "" if key == "" else "%s: %d из %d" % [LIST[key].t, mini(have, want), want]
 
 ## Куда показывать стрелкой.
 func mark():

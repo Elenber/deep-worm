@@ -114,11 +114,6 @@ func blast(at: Vector2) -> void:
 func mark():
 	return null if cars.is_empty() else cars[0].p
 
-func label() -> String:
-	if cur.is_empty():
-		return ""
-	return "%s: %d из %d" % [Tune.EVENTS[cur.k].n, cur.eaten, cur.total]
-
 # ---------- отрисовка ----------
 func draw() -> void:
 	# корпус корабля цельный: на склоне все секции стоят на одной высоте

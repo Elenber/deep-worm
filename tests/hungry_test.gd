@@ -551,6 +551,22 @@ func run() -> void:
 	check(game.goals.done == 1 and game.goals.key == "", "цель засчитана")
 	game.goals.next()
 	check(game.goals.key == "gems" and game.goals.mark() != null, "вторая цель внизу, стрелка ведёт")
+	var shown: Array = game.hud.aims.cards()
+	check(shown.size() == 2 and shown[0].t == Tune.CITIES[0].gate.t and shown[1].n == "0 / 4", "панель: главная цель и задание")
+	game.cam.position = game.pos - Vector2(600, -300) / game.cam.zoom.x
+	game.hud.aims.low = 260.0
+	for i in 30: game.hud.aims.tick(0.02)
+	check(game.hud.aims.pane.modulate.a < 0.5, "панель бледнеет, когда червь под ней")
+	game.goals.have = game.goals.want
+	game.goals.step(0.01)
+	check(game.hud.aims.cards()[1].h == "ЗАДАНИЕ ВЫПОЛНЕНО", "панель хвалит за выполненное")
+	game.wrath.pack()
+	check(game.hud.aims.cards().any(func(q): return q.pic == "hunter"), "стая видна на панели")
+	for k in game.goals.LIST:
+		check(game.Art.tex(game.hud.aims.PICS[k]) != null, "у задания есть картинка: " + k)
+	for i in Tune.CITIES.size():
+		fresh(i)
+		check(game.hud.aims.main().t != "", "главная цель есть: " + Tune.CITIES[i].n)
 
 	# Кристальный квартал: звенящий этаж рушит дом
 	fresh(2)
