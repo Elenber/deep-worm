@@ -109,7 +109,7 @@ func loose(far: bool) -> void:
 			continue
 		if lava.any(func(v): return v.p.distance_to(Vector2(x, y)) < v.r + 70):
 			continue
-		gems.append({"p": Vector2(x, y), "k": "ore" if randf() < 0.85 else "heart", "cave": {}})
+		gems.append({"p": Vector2(x, y), "k": "heart" if randf() < Tune.LOOSE_HEART else "ore", "cave": {}})
 		return
 
 ## Насколько глубоко голова.
@@ -210,6 +210,11 @@ func crawl(b: Dictionary, dt: float) -> void:
 				aim = g.segs[i]
 		if far > u.leash or up and bd > 200:
 			b.mode = "home"
+		elif b.mode == "rest":   # укусил и отдыхает: время уйти или ударить в ответ
+			b.v = b.v.lerp(Vector2.ZERO, 6 * dt)
+			if b.mt <= 0:
+				b.mode = "hunt"
+				b.mt = randf_range(0.8, 1.6)
 		elif b.mode == "mark":
 			b.v = b.v.lerp(Vector2.ZERO, 8 * dt)
 			b.a = lerp_angle(b.a, (aim - b.p).angle(), minf(1.0, 6 * dt))
@@ -241,7 +246,10 @@ func crawl(b: Dictionary, dt: float) -> void:
 		var r: float = u.r * scale() + 12.0 * g.size()
 		for i in range(1, g.segs.size()):
 			if g.segs[i].distance_to(b.p) < r:
-				b.cd = 1.1
+				b.cd = u.every
+				if u.has("rest"):
+					b.mode = "rest"
+					b.mt = u.rest
 				g.wound(u.bite, b.p, u.by)
 				break
 

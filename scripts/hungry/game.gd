@@ -253,7 +253,8 @@ func buy(k: String) -> bool:
 func need() -> float:
 	if level <= Tune.LEVEL_EARLY:
 		return Tune.LEVEL + Tune.LEVEL_ADD * (level - 1)
-	return (Tune.LEVEL + Tune.LEVEL_ADD * (Tune.LEVEL_EARLY - 1)) * pow(Tune.LEVEL_K, level - Tune.LEVEL_EARLY)
+	var easy: int = clampi(level, Tune.LEVEL_EASY[0], Tune.LEVEL_EASY[1]) - Tune.LEVEL_EASY[0]
+	return (Tune.LEVEL + Tune.LEVEL_ADD * (Tune.LEVEL_EARLY - 1)) * pow(Tune.LEVEL_K, level - Tune.LEVEL_EARLY - easy) * pow(Tune.LEVEL_EASY_K, easy)
 
 func organs() -> Array:
 	return perks.keys().filter(func(k): return Tune.UPS.has(k))
@@ -340,7 +341,7 @@ func swap() -> void:
 		hud.show_choice()
 
 func hp_max() -> float:
-	return Tune.HP + 20.0 * up("belly") + Tune.LEVEL_HP * (level - 1) + 6.0 * den("hp")
+	return Tune.HP + 20.0 * up("belly") + Tune.LEVEL_HP * (level - 1) + Tune.DEN_HP * den("hp")
 
 func mend(n: float) -> void:
 	if hp > 0:   # добитого еда не поднимает
@@ -1280,7 +1281,7 @@ func wound(d: float, p: Vector2, by := "") -> void:
 		later.append({"t": clock + 0.05, "p": pos, "r": 130.0 * sqrt(size()), "d": power() * 1.8})
 	if form.kind == "drill" and not air:
 		d *= Tune.SKIN
-	d *= wrath.hard() * (1.0 - 0.09 * up("armor")) * (1.0 - 0.02 * den("dodge"))
+	d *= wrath.hard() * (1.0 - Tune.ARMOR_RANK * up("armor")) * (1.0 - 0.02 * den("dodge"))
 	hp -= d
 	hurt_by = by
 	rec.hurt(by, d)

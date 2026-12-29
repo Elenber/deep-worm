@@ -12,6 +12,7 @@ var base := 0.0          # с чем червь пришёл из прошлог
 var star := 0
 var wave_cd := 6.0
 var wave := 0
+var pack_cd := 0.0       # до следующей стаи
 var hunters: Array = []  # {p, v, a, hp, max, segs, cd, rest, t, hit, air}
 
 func _init(game) -> void:
@@ -22,6 +23,7 @@ func reset(from := 0.0) -> void:
 	anger = from
 	star = int(from)
 	wave_cd = 7.0
+	pack_cd = Tune.PACK.first
 	hunters = []
 
 ## Во сколько раз больнее и живучее люди при нынешней злости.
@@ -45,6 +47,11 @@ func step(dt: float) -> void:
 			g.hud.flash(Tune.ANGER_SAY[star], RED)
 			wave_cd = minf(wave_cd, 1.0)
 		g.snd.play("alarm")
+	if not g.boss.on:
+		pack_cd -= dt
+	if pack_cd <= 0:
+		pack_cd = Tune.PACK.every
+		pack()
 	wave_cd -= dt
 	if wave_cd <= 0:
 		wave_cd = maxf(4.5, 10.0 - anger * 0.5) * (1.6 if g.boss.on else 1.0)
@@ -76,6 +83,22 @@ func send() -> void:
 		for i in mini(1 + int((anger - 4) * 0.35), 2 + int((anger - 4) * 0.6) - hunters.size()):
 			hatch(edge(side if i % 2 == 0 else -side, i * 70.0))
 
+## Стая: приходит сразу вся, с одной стороны. Съел всех — награда.
+func pack() -> void:
+	var side := 1.0 if randf() < 0.5 else -1.0
+	for i in mini(Tune.PACK.n + int(maxf(0.0, anger - 4.0) * 0.4), Tune.PACK.most):
+		hatch(edge(side, i * 60.0), true)
+	g.hud.flash("Стая охотников! Съешь всю", RED)
+	g.snd.play("alarm")
+	g.rec.note("pack", {"k": "come", "n": hunters.size()})
+
+func pack_done() -> void:
+	g.learn(g.need() * Tune.PACK.xp)
+	g.mend(Tune.PACK.heal)
+	g.hud.flash("Стая съедена! +%d здоровья" % Tune.PACK.heal, Color("#ffd58a"))
+	g.snd.play("unlock")
+	g.rec.note("pack", {"k": "eaten"})
+
 ## Точка за краем экрана с нужной стороны; у стены мира — с другой.
 func edge(side: float, more: float) -> float:
 	var far: float = 640.0 / g.cam.zoom.x + 120.0 + more
@@ -85,13 +108,13 @@ func edge(side: float, more: float) -> float:
 	return clampf(x, 40, g.right() - 40)
 
 # ---------- охотники ----------
-func hatch(x: float) -> void:
+func hatch(x: float, pack := false) -> void:
 	var p := Vector2(x, g.line_at(x) + randf_range(120, 380))
 	var hp: float = Tune.HUNTER.hp * tough()
 	var segs: Array = []
 	for i in 6:
 		segs.append(p)
-	hunters.append({"p": p, "v": Vector2.ZERO, "a": (g.pos - p).angle(), "hp": hp, "max": hp, "segs": segs, "cd": 0.0, "rest": 0.0, "t": 0.0, "hit": 0.0, "dash": randf_range(1, 4)})
+	hunters.append({"p": p, "v": Vector2.ZERO, "a": (g.pos - p).angle(), "hp": hp, "max": hp, "segs": segs, "cd": 0.0, "rest": 0.0, "t": 0.0, "hit": 0.0, "dash": randf_range(1, 4), "pack": pack})
 
 func crawl(h: Dictionary, dt: float) -> void:
 	h.cd -= dt
@@ -157,11 +180,13 @@ func bite(p: Vector2, r: float, dmg: float) -> void:
 			g.say(h.p + Vector2(0, -24), "червяк съеден", Color("#a6ed91"))
 			g.burst(h.p, 16, RED, 320)
 			g.snd.play("boom")
+			if h.pack and not hunters.any(func(q): return q.pack):
+				pack_done()
 
 func draw() -> void:
 	var steel := Color(1.3, 1.25, 1.45)   # темнее под землёй их не видно
 	for h in hunters:
-		var tint: Color = Color(2.4, 2.4, 2.4) if h.hit > 0 else steel
+		var tint: Color = Color(2.4, 2.4, 2.4) if h.hit > 0 else (Color(1.7, 1.35, 0.8) if h.pack else steel)   # стая золотистая
 		for i in range(h.segs.size() - 1, -1, -1):
 			var lead: Vector2 = h.p if i == 0 else h.segs[i - 1]
 			var a: float = (lead - h.segs[i]).angle()

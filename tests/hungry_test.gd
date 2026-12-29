@@ -350,6 +350,18 @@ func run() -> void:
 	game.clock += 1.0
 	game.strike(h.p, 30.0, 999.0)
 	check(game.wrath.hunters.is_empty() and game.killed == 1, "охотника можно съесть")
+	game.wrath.pack()
+	var pack_n: int = game.wrath.hunters.size()
+	var pack_was: float = game.level + game.xp / game.need()
+	game.hp = 50.0
+	for q in game.wrath.hunters.duplicate():
+		game.clock += 1.0
+		game.wrath.bite(q.p, 1.0, 9999.0)
+		if game.wrath.hunters.size() == 1:
+			game.hp = 50.0
+	check(pack_n >= Tune.PACK.n and game.wrath.hunters.is_empty(), "стая из %d съедена" % pack_n)
+	check(game.hp >= 50.0 + Tune.PACK.heal and game.level + game.xp / game.need() > pack_was + 0.4, "за стаю дали уровень и здоровье")
+	game.picks = 0
 
 	# смерть и логово
 	game.hp = 0.0; steps(1)
@@ -446,6 +458,30 @@ func run() -> void:
 		game.clock += 1.0 / 60.0
 		game.deep.crawl(guard, 1.0 / 60.0)
 	check(game.hp < 100.0 and guard.mode != "sleep", "сторож проснулся и укусил")
+	# после укуса сторож стоит оглушённый
+	guard.mode = "hunt"; guard.cd = 0.0; guard.mt = 9.0; guard.p = game.segs[2]; game.safe = 0.0
+	game.deep.crawl(guard, 1.0 / 60.0)
+	check(guard.mode == "rest", "укусив, сторож отдыхает")
+	guard.cd = 0.0; game.safe = 0.0
+	var spared: float = game.hp
+	for i in 60: game.deep.crawl(guard, 1.0 / 60.0)
+	check(game.hp == spared and guard.mode == "rest", "пока отдыхает, не кусает")
+	# Бур с полной Бронёй не бессмертен, а цена уровня растёт без скачков
+	var kind_was: String = game.form.kind
+	var perks_was: Dictionary = game.perks.duplicate()
+	game.form.kind = "drill"; game.perks = {"armor": Tune.RANKS}; game.shell = false; game.air = false; game.safe = 0.0; game.hp = 100.0
+	game.wound(10.0, game.pos, "проба")
+	check((100.0 - game.hp) / (10.0 * game.wrath.hard()) >= 0.55, "Бур с Бронёй получает не меньше 55%% урона: %.2f" % ((100.0 - game.hp) / (10.0 * game.wrath.hard())))
+	game.form.kind = kind_was; game.perks = perks_was
+	var lvl_was: int = game.level
+	var cost := 0.0
+	var smooth := true
+	for i in range(1, 60):
+		game.level = i
+		smooth = smooth and game.need() > cost and (i < 11 or game.need() < cost * 1.2)
+		cost = game.need()
+	check(smooth, "цена уровня растёт ровно")
+	game.level = lvl_was
 	game.clock += 1.0
 	game.deep.bite(guard.p, 20.0, 9999.0)
 	check(game.deep.beasts.is_empty() and game.deep.slain == 1 and game.deep.raided == 1, "сторожа можно съесть, лакуна разорена")
