@@ -41,10 +41,15 @@ func wall() -> float:
 func tough() -> float:
 	return 1.0 + anger * Tune.ANGER_HP
 
+## Прибавка за долгую осаду.
+func late() -> float:
+	var q: Array = g.map.get("late", [Tune.ANGER_LATE, Tune.ANGER_LATE_TIME])
+	return maxf(0.0, g.town_time - q[0]) / q[1]
+
 func step(dt: float) -> void:
 	if g.map.has("calm"):
 		return
-	anger = base + g.city.share() * Tune.ANGER_CITY + g.town_time / Tune.ANGER_TIME + maxf(0.0, g.town_time - Tune.ANGER_LATE) / Tune.ANGER_LATE_TIME
+	anger = base + g.city.share() * Tune.ANGER_CITY + g.town_time / Tune.ANGER_TIME + late()
 	if int(anger) > star:
 		star = int(anger)
 		if star < Tune.ANGER_SAY.size():
@@ -63,7 +68,7 @@ func step(dt: float) -> void:
 			g.foes.erase(big)
 			g.hud.flash(Tune.CHAMPS[big.champ].n + ": ушёл")
 			g.rec.note("champ", {"k": "gone", "who": big.champ})
-	elif not g.boss.on:
+	elif not g.boss.on or not g.map.has("capital"):   # при Матке вожаки тоже ходят, Царь-червь дерётся один
 		champ_cd -= dt
 		if champ_cd <= 0:
 			champ_cd = Tune.CHAMP.every

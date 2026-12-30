@@ -416,6 +416,18 @@ func run() -> void:
 	game.picks = 0
 	steps(1)
 	check(game.boss.on and game.boss.title() == "Матка охотников", "к сроку вылезла Матка")
+	game.boss.sore = 0.0; game.boss.hp = game.boss.top * 0.501
+	game.boss.mode = "tired"
+	game.boss.bite(game.boss.segs[-1], 5.0, 9999.0)
+	check(game.boss.mad and game.boss.hp < game.boss.top * 0.49, "выдохшуюся Матку кусаем вдвое глубже, она в ярости")
+	game.boss.mode = "rush"; game.boss.next()
+	check(game.boss.mode == "mark", "в ярости бросается второй раз")
+	game.boss.mode = "rush"; game.boss.next()
+	check(game.boss.mode == "tired", "и только потом выдыхается")
+	game.wrath.hunters = []; game.foes = []; game.wrath.champ_cd = 0.0
+	game.wrath.step(0.01)
+	check(not game.wrath.champ().is_empty(), "вожак приходит и при Матке")
+	game.wrath.hunters = []; game.foes = []
 	game.boss.sore = 0.0; game.boss.hp = 1.0
 	game.boss.bite(game.boss.segs[-1], 5.0, 10.0)
 	steps(1)
@@ -617,7 +629,23 @@ func run() -> void:
 	game.goals.done = 20
 	game.goals.pace = {"floors": 5.0, "fell": 0.01, "folk": 99.0}
 	check(game.goals.amount("floors") == 100 and game.goals.amount("fell") == 2 and game.goals.amount("folk") == 145, "задание по темпу игрока")
-	game.goals.done = 1
+	game.goals.pace.dash = 0.05
+	check(game.goals.amount("dash") == 2, "рывков просит столько, сколько игрок делает")
+	game.goals.done = 5; game.goals.passed = 0; game.goals.key = ""
+	game.goals.next()
+	var stuck: String = game.goals.key
+	check(not game.goals.LIST[stuck].up, "очередь задания внизу")
+	game.goals.age = Tune.GOAL.stale
+	game.goals.step(0.01)
+	check(game.goals.key == "" and game.goals.done == 5 and game.goals.passed == 1, "зависшее задание сменилось")
+	game.goals.next()
+	check(game.goals.LIST[game.goals.key].up, "после него — наверху")
+	game.goals.have = game.goals.want; game.goals.age = 99.0; game.goals.step(0.01)
+	fresh()
+	game.goals.next()
+	game.tally.floors += 60
+	game.goals.step(0.01)
+	game.goals.next()
 	var shown: Array = game.hud.aims.cards()
 	check(shown.size() == 2 and shown[0].t == Tune.CITIES[0].gate.t and shown[1].n == "0 / 4", "панель: главная цель и задание")
 	game.cam.position = game.pos - Vector2(600, -300) / game.cam.zoom.x

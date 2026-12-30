@@ -9,9 +9,9 @@ const LIST := {
 	"fell": {"up": true, "t": "Обрушь дома", "n": 4, "add": 2},
 	"folk": {"up": true, "t": "Съешь людей и машины", "n": 25, "add": 12},
 	"combo": {"up": true, "t": "Набери серию в одном полёте", "n": 15, "add": 5, "most": 36},
-	"dash": {"up": true, "t": "Сделай рывки в полёте", "n": 3, "add": 1, "most": 9},
-	"gems": {"up": false, "t": "Собери самородки", "n": 4, "add": 1},
-	"beasts": {"up": false, "t": "Съешь жителей лакун", "n": 4, "add": 1, "most": 9},
+	"dash": {"up": true, "t": "Сделай рывки в полёте", "n": 3, "add": 1, "most": 6},
+	"gems": {"up": false, "t": "Собери самородки", "n": 4, "add": 1, "most": 10},
+	"beasts": {"up": false, "t": "Съешь жителей лакун", "n": 4, "add": 1, "most": 7},
 	"nest": {"up": false, "t": "Разори лакуну", "n": 1, "add": 0},
 	"cocoon": {"up": false, "t": "Достань кокон из-под сторожа", "n": 1, "add": 0},
 }
@@ -26,6 +26,9 @@ var before := 0
 var bags := {}             # что ещё не выпадало: наверху и внизу по отдельности
 var pace := {}             # сколько в секунду игрок ест этажей, домов и людей в последнее время
 var seen := {}
+var jumps := 0             # рывков за заход
+var age := 0.0             # сколько висит нынешнее задание
+var passed := 0            # сменилось невыполненными
 var rest := 0.0
 var born := -99.0          # когда выдано: панель подсвечивает новое задание
 
@@ -40,16 +43,32 @@ func reset() -> void:
 	bags = {true: [], false: []}
 	pace = {}
 	seen = {}
+	jumps = 0
+	passed = 0
 
 func next() -> void:
-	var up := done % 2 == 0
+	var up := (done + passed) % 2 == 0
 	key = draw(up)
+	# за чем слишком далеко ползти, отложим
+	for i in bags[up].size():
+		if done < 2 or up or near(key):
+			break
+		bags[up].push_back(key)
+		key = draw(up)
+	age = 0.0
 	last = key
 	have = 0
 	want = amount(key)
 	before = counter()
 	born = g.now
 	g.snd.play("click")
+
+func near(k: String) -> bool:
+	if k == "gems":
+		return true
+	key = k
+	var to = mark()
+	return to != null and to.distance_to(g.pos) < Tune.GOAL.far
 
 ## Задание из мешка: одно и то же не выпадет, пока не выпали остальные.
 func draw(up: bool) -> String:
@@ -71,12 +90,13 @@ func draw(up: bool) -> String:
 func amount(k: String) -> int:
 	var u: Dictionary = LIST[k]
 	var most: int = mini(u.n + u.add * (done / 2), u.get("most", 9999))
-	return clampi(roundi(pace[k] * Tune.GOAL.sec), ceili(u.n / 2.0), most) if pace.has(k) else most
+	return clampi(roundi(pace[k] * Tune.GOAL.sec), ceili(u.n / 2.0) if u.up else u.n, most) if pace.has(k) else most
 
 ## Темп за последние полминуты.
 func feel(dt: float) -> void:
-	for k in ["floors", "fell", "folk"]:
-		var n: int = g.tally[k]
+	var all := {"floors": g.tally.floors, "fell": g.tally.fell, "folk": g.tally.folk, "dash": jumps, "gems": g.deep.got, "beasts": g.deep.slain}
+	for k in all:
+		var n: int = all[k]
 		pace[k] = lerpf(pace.get(k, 0.0), maxi(0, n - seen.get(k, n)) / dt, minf(1.0, dt / 30.0))
 		seen[k] = n
 
@@ -85,6 +105,8 @@ func counter() -> int:
 	return int(g.tally[key]) if key in ["floors", "fell", "folk"] else 0
 
 func did(what: String) -> void:
+	if what == "dash":
+		jumps += 1
 	if what == key:
 		have += 1
 
@@ -101,8 +123,16 @@ func step(dt: float) -> void:
 		have = counter() - before
 	elif key == "combo":
 		have = maxi(have, g.combo)
+	age += dt
 	if have >= want:
 		win()
+	elif age > Tune.GOAL.stale and done >= 2 and have < want * 0.6:
+		g.rec.note("goal_skip", {"k": key})
+		key = ""
+		last = ""
+		rest = 0.5
+		passed += 1
+		g.hud.flash("Задание сменилось")
 
 func win() -> void:
 	done += 1

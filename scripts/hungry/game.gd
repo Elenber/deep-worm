@@ -258,7 +258,8 @@ func need() -> float:
 	if level <= Tune.LEVEL_EARLY:
 		return Tune.LEVEL + Tune.LEVEL_ADD * (level - 1)
 	var easy: int = clampi(level, Tune.LEVEL_EASY[0], Tune.LEVEL_EASY[1]) - Tune.LEVEL_EASY[0]
-	return (Tune.LEVEL + Tune.LEVEL_ADD * (Tune.LEVEL_EARLY - 1)) * pow(Tune.LEVEL_K, level - Tune.LEVEL_EARLY - easy) * pow(Tune.LEVEL_EASY_K, easy)
+	var late: int = maxi(0, level - Tune.LEVEL_EASY[1])
+	return (Tune.LEVEL + Tune.LEVEL_ADD * (Tune.LEVEL_EARLY - 1)) * pow(Tune.LEVEL_K, level - Tune.LEVEL_EARLY - easy - late) * pow(Tune.LEVEL_EASY_K, easy) * pow(Tune.LEVEL_LATE_K, late)
 
 func organs() -> Array:
 	return perks.keys().filter(func(k): return Tune.UPS.has(k))

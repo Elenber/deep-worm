@@ -15,6 +15,7 @@ var hp := 0.0
 var top := 1.0
 var segs: Array = []
 var mode := "hunt"
+var again := false
 var t := 0.0
 var cd := 0.0            # до следующего укуса
 var sore := 0.0          # до следующей раны
@@ -22,6 +23,7 @@ var hit := 0.0
 var shield_say := 0.0
 var wakes := 0           # сколько раз вылезал в этом городе
 var slain := 0
+var mad := false         # осталось меньше половины здоровья
 
 func _init(game) -> void:
 	g = game
@@ -45,10 +47,12 @@ func wake(x: float) -> void:
 	top = Tune.BOSS.hp * (1.0 + Tune.BOSS_MORE * wakes) * (4.0 if g.map.has("capital") else 1.0)
 	wakes += 1
 	hp = top
+	mad = false
 	segs = []
 	for i in 18:
 		segs.append(p + Vector2(0, 30 * (i + 1)))
 	mode = "hunt"
+	again = false
 	t = 3.5
 	cd = 1.5
 	g.hud.flash(title() + "! Бей в хвост!", RED)
@@ -139,6 +143,12 @@ func next() -> void:
 			g.snd.play("dash")
 		"rush":
 			# промахнулся и выдохся: вот теперь его и грызть
+			if mad and not again:   # в ярости бросается дважды
+				again = true
+				mode = "mark"
+				t = 0.6
+				return
+			again = false
 			mode = "tired"
 			t = Tune.BOSS.tired
 			g.say(p + Vector2(0, -70), "выдохся!", GOLD, true)
@@ -167,7 +177,14 @@ func bite(at: Vector2, r: float, d: float) -> void:
 	sore = 0.1
 	hit = 0.1
 	# за один укус не больше CHUNK: даже переросший червь не съест его за пять секунд
-	hp -= minf(d * k * (1.6 if mode == "tired" else 1.0), top * Tune.BOSS.chunk)
+	# выдохшийся открыт: укус вдвое глубже
+	var chunk: float = Tune.BOSS.king if g.map.has("capital") else Tune.BOSS.chunk
+	hp -= minf(d * k * 1.6, top * chunk * 2.0) if mode == "tired" else minf(d * k, top * chunk)
+	if not mad and hp > 0 and hp < top * 0.5:
+		mad = true
+		g.hud.flash(title() + " в ярости! Бросается дважды", RED)
+		g.shake = 18
+		g.snd.play("alarm")
 	if k == 1.0:
 		g.burst(tail(), 4, GOLD, 260)
 	if hp <= 0:
