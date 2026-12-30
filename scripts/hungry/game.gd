@@ -1256,7 +1256,7 @@ func step_foes(dt: float) -> void:
 			var from: Vector2 = f.p + Vector2(f.side * 16, -16 if f.k != "drone" else 4) if f.k != "mob" else f.p + Vector2(0, -14)
 			for i in 5 if f.has("champ") else 1:   # вожак бьёт веером
 				var fan: float = (i - 2) * 0.24 if f.has("champ") else 0.0
-				shots.append({"p": from, "v": (aim - from).normalized().rotated(fan + randf_range(-0.07, 0.07)) * 330, "l": 2.4, "d": Tune.FOES[f.k].bite, "by": Tune.FOES[f.k].by, "mine": false})
+				shots.append({"p": from, "v": (aim - from).normalized().rotated(fan + randf_range(-0.07, 0.07)) * 330, "l": 2.4, "d": Tune.FOES[f.k].bite * f.get("bite", 1.0), "by": Tune.FOES[f.k].by, "mine": false})
 			snd.play("gun", from.distance_to(pos) + 250, 0.7)
 
 ## Ближайшая часть червя над землёй, по которой можно стрелять.

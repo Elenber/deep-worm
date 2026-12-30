@@ -3,13 +3,13 @@ extends RefCounted
 
 const Tune := preload("res://scripts/hungry/tune.gd")
 
-# n — сколько нужно, add — на сколько больше с каждым кругом, most — предел
+# n — сколько нужно, add — на сколько больше с каждым кругом, least и most — пределы
 const LIST := {
 	"floors": {"up": true, "t": "Съешь этажи", "n": 60, "add": 40},
 	"fell": {"up": true, "t": "Обрушь дома", "n": 4, "add": 2},
 	"folk": {"up": true, "t": "Съешь людей и машины", "n": 25, "add": 12},
 	"combo": {"up": true, "t": "Набери серию в одном полёте", "n": 15, "add": 5, "most": 36},
-	"dash": {"up": true, "t": "Сделай рывки в полёте", "n": 3, "add": 1, "most": 6},
+	"dash": {"up": true, "t": "Сделай рывки в полёте", "n": 3, "add": 1, "least": 3, "most": 6},
 	"gems": {"up": false, "t": "Собери самородки", "n": 4, "add": 1, "most": 10},
 	"beasts": {"up": false, "t": "Съешь жителей лакун", "n": 4, "add": 1, "most": 7},
 	"nest": {"up": false, "t": "Разори лакуну", "n": 1, "add": 0},
@@ -90,7 +90,7 @@ func draw(up: bool) -> String:
 func amount(k: String) -> int:
 	var u: Dictionary = LIST[k]
 	var most: int = mini(u.n + u.add * (done / 2), u.get("most", 9999))
-	return clampi(roundi(pace[k] * Tune.GOAL.sec), ceili(u.n / 2.0) if u.up else u.n, most) if pace.has(k) else most
+	return clampi(roundi(pace[k] * Tune.GOAL.sec), u.get("least", ceili(u.n / 2.0) if u.up else u.n), most) if pace.has(k) else most
 
 ## Темп за последние полминуты.
 func feel(dt: float) -> void:

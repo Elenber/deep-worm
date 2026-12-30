@@ -607,6 +607,25 @@ func run() -> void:
 		check(game.fork_offer(), "развилка сразу")
 		game.take(0)
 		check(game.picks == 0 and not game.choosing, "выбор закончен")
+	# с шестой минуты стаи и вожаки крепче
+	fresh()
+	game.town_time = Tune.GROWN.at
+	game.wrath.pack()
+	var small: int = game.wrath.hunters.size()
+	check(not game.wrath.hunters[0].has("cap"), "до срока стая обычная")
+	game.wrath.hunters = []
+	game.town_time = Tune.GROWN.at + Tune.GROWN.time
+	game.wrath.pack()
+	check(game.wrath.hunters.size() == small + Tune.GROWN.n, "подросшая стая больше")
+	var wolf: Dictionary = game.wrath.hunters[0]
+	game.wrath.hunters = [wolf]
+	for i in 6:
+		game.clock += 1.0
+		game.wrath.bite(wolf.p, 1.0, 9999.0)
+		if i == 2: check(game.wrath.hunters.size() == 1, "её охотник держит три удара")
+	check(game.wrath.hunters.is_empty(), "и всё-таки съеден")
+	game.wrath.call_champ("alpha")
+	check(game.wrath.champ().cap < Tune.CHAMP.cap and game.wrath.champ().bite > 1.5, "вожак тоже подрос")
 	fresh()
 	game.wrath.call_champ("tank")
 	game.clock += Tune.CHAMP.stay + 1.0
@@ -630,7 +649,7 @@ func run() -> void:
 	game.goals.pace = {"floors": 5.0, "fell": 0.01, "folk": 99.0}
 	check(game.goals.amount("floors") == 100 and game.goals.amount("fell") == 2 and game.goals.amount("folk") == 145, "задание по темпу игрока")
 	game.goals.pace.dash = 0.05
-	check(game.goals.amount("dash") == 2, "рывков просит столько, сколько игрок делает")
+	check(game.goals.amount("dash") == 3, "меньше трёх рывков не просит")
 	game.goals.done = 5; game.goals.passed = 0; game.goals.key = ""
 	game.goals.next()
 	var stuck: String = game.goals.key

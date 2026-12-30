@@ -46,6 +46,10 @@ func late() -> float:
 	var q: Array = g.map.get("late", [Tune.ANGER_LATE, Tune.ANGER_LATE_TIME])
 	return maxf(0.0, g.town_time - q[0]) / q[1]
 
+## Насколько подросли стаи и вожаки: 0 — как в начале, 1 — в полную силу.
+func grown() -> float:
+	return clampf((g.town_time - Tune.GROWN.at) / Tune.GROWN.time, 0.0, 1.0)
+
 func step(dt: float) -> void:
 	if g.map.has("calm"):
 		return
@@ -128,6 +132,8 @@ func call_champ(who := "") -> void:
 	q.champ = who
 	q.hp *= u.hp
 	q.max = q.hp
+	q.cap = lerpf(Tune.CHAMP.cap, Tune.GROWN.cap, grown())
+	q.bite = lerpf(1.0, Tune.GROWN.bite, grown())
 	q.leave = g.clock + Tune.CHAMP.stay
 	g.hud.flash(u.say, RED)
 	g.snd.play("alarm")
@@ -145,9 +151,9 @@ func champ_done(q: Dictionary) -> void:
 	g.snd.play("bigboom")
 	g.rec.note("champ", {"k": "eaten", "who": q.champ})
 
-## Вожака не снести одним ударом, как бы ни вырос червь.
+## Вожака и подросшую стаю не снести одним ударом, как бы ни вырос червь.
 static func soak(q: Dictionary, d: float) -> float:
-	return minf(d, q.max * Tune.CHAMP.cap) if q.has("champ") else d
+	return minf(d, q.max * q.cap) if q.has("cap") else d
 
 ## Во сколько раз враг крупнее обычного.
 static func big(q: Dictionary) -> float:
@@ -156,8 +162,12 @@ static func big(q: Dictionary) -> float:
 ## Стая: приходит сразу вся, с одной стороны. Съел всех — награда.
 func pack() -> void:
 	var side := 1.0 if randf() < 0.5 else -1.0
-	for i in mini(Tune.PACK.n + int(maxf(0.0, anger - 4.0) * 0.4), Tune.PACK.most):
+	var up := grown()
+	for i in mini(Tune.PACK.n + int(maxf(0.0, anger - 4.0) * 0.4), Tune.PACK.most) + roundi(Tune.GROWN.n * up):
 		hatch(edge(side, i * 60.0), true)
+		if up > 0:
+			hunters[-1].cap = lerpf(1.0, Tune.GROWN.pack, up)
+			hunters[-1].bite = lerpf(1.0, Tune.GROWN.bite, up)
 	g.hud.flash("Стая охотников! Съешь всю", RED)
 	g.snd.play("alarm")
 	g.rec.note("pack", {"k": "come", "n": hunters.size()})
@@ -227,7 +237,7 @@ func crawl(h: Dictionary, dt: float) -> void:
 			if g.segs[i].distance_to(h.p) < r:
 				h.cd = 1.2
 				h.rest = 0.9
-				g.wound(Tune.HUNTER.bite * (Tune.CHAMP.bite if h.has("champ") else 1.0), h.p, "червяки-охотники")
+				g.wound(Tune.HUNTER.bite * (Tune.CHAMP.bite if h.has("champ") else 1.0) * h.get("bite", 1.0), h.p, "червяки-охотники")
 				break
 
 ## Червь бьёт охотников в круге: по голове и по хвосту.
