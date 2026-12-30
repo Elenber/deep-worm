@@ -258,8 +258,9 @@ func need() -> float:
 	if level <= Tune.LEVEL_EARLY:
 		return Tune.LEVEL + Tune.LEVEL_ADD * (level - 1)
 	var easy: int = clampi(level, Tune.LEVEL_EASY[0], Tune.LEVEL_EASY[1]) - Tune.LEVEL_EASY[0]
-	var late: int = maxi(0, level - Tune.LEVEL_EASY[1])
-	return (Tune.LEVEL + Tune.LEVEL_ADD * (Tune.LEVEL_EARLY - 1)) * pow(Tune.LEVEL_K, level - Tune.LEVEL_EARLY - easy - late) * pow(Tune.LEVEL_EASY_K, easy) * pow(Tune.LEVEL_LATE_K, late)
+	var top: int = maxi(0, level - Tune.LEVEL_TOP)
+	var late: int = maxi(0, level - Tune.LEVEL_EASY[1] - top)
+	return (Tune.LEVEL + Tune.LEVEL_ADD * (Tune.LEVEL_EARLY - 1)) * pow(Tune.LEVEL_K, level - Tune.LEVEL_EARLY - easy - late - top) * pow(Tune.LEVEL_EASY_K, easy) * pow(Tune.LEVEL_LATE_K, late) * pow(Tune.LEVEL_TOP_K, top)
 
 func organs() -> Array:
 	return perks.keys().filter(func(k): return Tune.UPS.has(k))
@@ -551,10 +552,10 @@ func enter_town() -> void:
 	boss.reset()
 	lesson.reset()
 	events.reset()
-	wrath.reset(Tune.ANGER_START[town] + wrath.anger * Tune.ANGER_KEEP)
+	wrath.reset(Tune.ANGER_START[town], wrath.anger)
 	deep.reset()
 	tide.reset()
-	goals.reset()
+	goals.reset(wrath.chase)
 	foes = []; folk = []; shots = []; bits = []; pops = []; rings = []
 	stage = stage_of(size())
 	pos = Vector2(130, line_at(130) + 150)
@@ -866,7 +867,7 @@ func step(dt: float) -> void:
 		var q: Dictionary = later[i]
 		if q.t <= clock:
 			later.remove_at(i)
-			smash(q.p, q.r, q.d, q.has("quiet"))
+			smash(q.p, q.r, q.d, q.has("quiet"), q.get("foe", -1.0))
 	city.step(dt)
 	events.step(dt)
 	if not map.has("calm"):
@@ -1002,6 +1003,7 @@ func leave_ground(boost: bool) -> void:
 	burst(pos, 22, map.ground[1], 340 * sqrt(s))
 	# удар снизу: чем сильнее разгон, тем шире
 	var r := (46.0 + 20.0 * up("slam")) * s * (1.35 if boost else 1.0) * form.slam()
+	var low: float = r * (46.0 + 8.0 * up("slam")) / (46.0 + 20.0 * up("slam"))   # людей и машины достаёт ближе, чем дома
 	var blow: float = power() * form.slam_power()
 	vel *= (1.0 + 0.15 * form.charge) * (1.25 if boost and up("spring") else 1.0)
 	form.left_ground()
@@ -1012,10 +1014,10 @@ func leave_ground(boost: bool) -> void:
 		for i in [1, 2, 3]:
 			for d in [-1, 1]:
 				var x: float = pos.x + d * i * r * 1.25
-				later.append({"t": clock + i * 0.13, "p": Vector2(x, line_at(x) - 10), "r": r * 0.75, "d": power()})
+				later.append({"t": clock + i * 0.13, "p": Vector2(x, line_at(x) - 10), "r": r * 0.75, "d": power(), "foe": low * 0.75})
 	strike(pos, r, blow * 2)
 	for f in foes.duplicate():
-		if f.p.distance_to(pos) < r + 20:
+		if f.p.distance_to(pos) < low + 20:
 			hurt(f, blow * 2)
 
 func place_body() -> void:
@@ -1173,7 +1175,8 @@ func ate_block(x: float, y: float, kind: int, part: float) -> void:
 		snd.play("boom", pos.distance_to(Vector2(x, y)))
 
 ## Взрыв червя: дома, события и машины в круге.
-func smash(p: Vector2, r: float, d: float, quiet := false) -> void:
+## foe — свой радиус для людей и машин; такая волна бьёт их вчетверо слабее.
+func smash(p: Vector2, r: float, d: float, quiet := false, foe := -1.0) -> void:
 	if not quiet:
 		rings.append({"p": p, "l": 1.0, "r": r})
 		burst(p, 12, Color("#ffb347"), 320)
@@ -1181,8 +1184,8 @@ func smash(p: Vector2, r: float, d: float, quiet := false) -> void:
 		snd.play("boom", p.distance_to(pos))
 		strike(p, r, d)
 		for f in foes.duplicate():
-			if f.p.distance_to(p) < r + 14:
-				hurt(f, d)
+			if f.p.distance_to(p) < (r if foe < 0 else foe) + 14:
+				hurt(f, d if foe < 0 else d * 0.25)
 	city.bite(p, r, d, 0.6, 0.1)
 	if not quiet and fuse.on("flood"):
 		city.douse(p, r, power())

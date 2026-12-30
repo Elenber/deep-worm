@@ -607,6 +607,38 @@ func run() -> void:
 		check(game.fork_offer(), "развилка сразу")
 		game.take(0)
 		check(game.picks == 0 and not game.choosing, "выбор закончен")
+	# следующий город ждёт с порога
+	fresh()
+	game.clock = 600.0; game.level = 43; game.goals.done = 20
+	game.wrath.anger = 20.0
+	game.travel(1)
+	check(game.wrath.chase and absf(game.wrath.anger - 15.0) < 0.01 and game.wrath.grown() == 1.0 and game.goals.done == 20, "порт встречает злым, задания не мельчают")
+	var walls: float = game.wrath.wall()
+	game.wrath.reset(1.0 + 20.0 * Tune.ANGER_KEEP_WALL)
+	check(absf(walls - game.wrath.wall()) < 0.01, "дома от этого не крепче")
+	game.wrath.reset(1.0, 20.0)
+	game.wrath.step(Tune.CHASE.champ + 0.1)
+	check(not game.wrath.champ().is_empty(), "вожак приходит в первую минуту")
+	fresh(1)
+	check(not game.wrath.chase and game.wrath.pack_cd == Tune.PACK.first, "из логова порт начинается спокойно")
+	game.level = 50
+	var pay: float = game.need()
+	game.level = 51
+	check(absf(game.need() / pay - Tune.LEVEL_TOP_K) < 0.001, "поздние уровни почти не дорожают")
+
+	# удар снизу: дома шире, людей ближе и слабее
+	fresh()
+	game.perks = {"slam": 5, "fault": 1}
+	game.foes = []
+	game.pos.y = game.line_at(game.pos.x)
+	var near_r: float = 46.0 * game.size()
+	game.add_foe("tank", game.pos.x + near_r, game.pos.y)
+	game.add_foe("tank", game.pos.x + near_r * 2.6, game.pos.y)
+	for f in game.foes: f.hp = 99999.0
+	game.leave_ground(false)
+	check(game.foes[0].hp < 99999.0 and game.foes[1].hp == 99999.0, "дальний танк удар снизу не достал")
+	check(game.later.size() == 6 and game.later[0].foe < game.later[0].r, "волны Разлома людей достают ближе")
+
 	# с шестой минуты стаи и вожаки крепче
 	fresh()
 	game.town_time = Tune.GROWN.at

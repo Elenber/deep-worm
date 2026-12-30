@@ -9,6 +9,8 @@ const RED := Color("#ed629f")
 var g
 var anger := 0.0
 var base := 0.0          # с чем червь пришёл из прошлого города
+var soft := 0.0          # часть злости, от которой дома не крепче
+var chase := false       # приполз злодеем: город ждёт с порога
 var star := 0
 var wave_cd := 6.0
 var wave := 0
@@ -20,13 +22,16 @@ var hunters: Array = []  # {p, v, a, hp, max, segs, cd, rest, t, hit, air}
 func _init(game) -> void:
 	g = game
 
-func reset(from := 0.0) -> void:
-	base = from
-	anger = from
-	star = int(from)
-	wave_cd = 7.0
-	pack_cd = Tune.PACK.first
-	champ_cd = Tune.CHAMP.first
+## from — с чем встречает город, was — злость прошлого города.
+func reset(from := 0.0, was := 0.0) -> void:
+	chase = was >= Tune.CHASE.from
+	base = from + was * Tune.ANGER_KEEP
+	soft = was * (Tune.ANGER_KEEP - Tune.ANGER_KEEP_WALL)
+	anger = base
+	star = int(base)
+	wave_cd = Tune.CHASE.wave if chase else 7.0
+	pack_cd = Tune.CHASE.pack if chase else Tune.PACK.first
+	champ_cd = Tune.CHASE.champ if chase else Tune.CHAMP.first
 	champ_was = ""
 	hunters = []
 
@@ -36,7 +41,8 @@ func hard() -> float:
 
 ## Во сколько раз крепче дома.
 func wall() -> float:
-	return 1.0 + minf(anger, 5.0 + anger * 0.35) * Tune.ANGER_WALL * g.map.get("wall", 1.0)
+	var a := anger - soft
+	return 1.0 + minf(a, 5.0 + a * 0.35) * Tune.ANGER_WALL * g.map.get("wall", 1.0)
 
 func tough() -> float:
 	return 1.0 + anger * Tune.ANGER_HP
@@ -48,7 +54,7 @@ func late() -> float:
 
 ## Насколько подросли стаи и вожаки: 0 — как в начале, 1 — в полную силу.
 func grown() -> float:
-	return clampf((g.town_time - Tune.GROWN.at) / Tune.GROWN.time, 0.0, 1.0)
+	return 1.0 if chase else clampf((g.town_time - Tune.GROWN.at) / Tune.GROWN.time, 0.0, 1.0)
 
 func step(dt: float) -> void:
 	if g.map.has("calm"):

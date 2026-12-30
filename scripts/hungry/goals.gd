@@ -35,13 +35,15 @@ var born := -99.0          # когда выдано: панель подсве�
 func _init(game) -> void:
 	g = game
 
-func reset() -> void:
+## keep — город сменился посреди погони: счёт и темп не обнуляем, чтобы задания не мельчали.
+func reset(keep := false) -> void:
 	key = ""
-	done = 0
+	if not keep:
+		done = 0
+		pace = {}
 	last = ""
 	rest = 6.0
 	bags = {true: [], false: []}
-	pace = {}
 	seen = {}
 	jumps = 0
 	passed = 0
