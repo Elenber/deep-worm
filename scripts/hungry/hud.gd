@@ -32,6 +32,7 @@ var choice_t := 0.0
 var go: Button
 var menu
 var pause: Control
+var spent: Label             # время захода: видно только на паузе
 var recap
 var red := 0.0
 var msg_t := 0.0
@@ -129,6 +130,8 @@ func setup(game) -> void:
 	pc.add_theme_constant_override("separation", 12)
 	pm.add_child(pc)
 	pc.add_child(text("Пауза", 40, INK))
+	spent = text("", 16, DIM)
+	pc.add_child(spent)
 	var on := button("Продолжить", 22, true)
 	on.custom_minimum_size = Vector2(300, 52)
 	on.pressed.connect(func():
@@ -417,6 +420,7 @@ func show_run() -> void:
 
 func show_pause(on: bool) -> void:
 	pause.visible = on
+	spent.text = "Заход идёт %d:%02d" % [int(g.clock) / 60, int(g.clock) % 60]
 	skip.visible = g.lesson.on
 
 func flash(t: String, col := ACC) -> void:
@@ -452,7 +456,7 @@ func tick(dt: float) -> void:
 	bar.queue_redraw()
 	aims.tick(dt)
 
-## Сверху одна полоска времени, под ней рост; по бокам город и корм.
+## Сверху здоровье, под ним рост и серия; по бокам город и корм.
 func draw_bar() -> void:
 	var W: float = bar.size.x
 	var wd := minf(560, W * 0.45)
@@ -485,7 +489,10 @@ func draw_bar() -> void:
 		bar.draw_rect(Rect2(x - 4, y - 12, wd + 8, 20), BG)
 		bar.draw_rect(Rect2(x, y - 8, wd * g.boss.hp / g.boss.top, 12), RED)
 		put(g.boss.title() + (": выдохся, грызи!" if g.boss.mode == "tired" else ": бей в хвост"), x, y + 26, wd, 17, INK)
+		y += 52
 		arrow(g.boss.tail())
+	if g.combo >= 5:
+		put("×%d" % g.combo, x, y + 6, wd, 26, Color("#ffd58a"))
 	var at = g.events.mark()
 	if at != null:
 		arrow(at)
@@ -496,9 +503,6 @@ func draw_bar() -> void:
 	if g.rec.on():
 		bar.draw_circle(Vector2(30, bar.size.y - 24), 5, RED)
 		put("запись плейтеста · B — скучно", 42, bar.size.y - 18, 330, 15, DIM, HORIZONTAL_ALIGNMENT_LEFT)
-	put("%d:%02d" % [int(g.clock) / 60, int(g.clock) % 60], W - 284, 40, 260, 24, ACC, HORIZONTAL_ALIGNMENT_RIGHT)
-	if g.combo >= 5:
-		put("×%d" % g.combo, W - 284, 72, 260, 26, Color("#ffd58a"), HORIZONTAL_ALIGNMENT_RIGHT)
 
 ## Розовые края экрана, пока воет сирена.
 func edges(a: float) -> void:

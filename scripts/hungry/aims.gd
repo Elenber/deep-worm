@@ -95,7 +95,7 @@ static func mmss(t: float) -> String:
 func paint() -> void:
 	var W: float = pane.size.x
 	var wd := minf(300, (W - minf(560, W * 0.45)) / 2 - 32)
-	var y := 88.0
+	var y := 16.0
 	for c in cards():
 		y += card(c, Rect2(W - wd - 16, y, wd, 0)) + 8
 	low = y
