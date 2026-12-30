@@ -538,9 +538,68 @@ func run() -> void:
 	game.tide.land({"k": "shell", "p": Vector2(3000, game.line_at(3000)), "r": 85.0})
 	check(game.hp == 100.0, "внизу снаряды не достают")
 	game.tide.turn(); game.tide.turn()
+	check(game.tide.phase == "swarm", "за налётом рой")
+	game.foes = []
+	game.tide.bee()
+	var bee: Dictionary = game.foes[0]
+	var bee_x: float = bee.p.x
+	game.shots = []; bee.cd = 0.0
+	game.step_foes(0.1)
+	check(bee.p.x != bee_x and game.shots.is_empty(), "дрон роя летит и не стреляет")
+	game.air = true; game.dashes = 0
+	game.hurt(bee, 999.0)
+	check(game.dashes == 1, "дрон роя вернул рывок")
+	game.air = false
+	game.tide.turn(); game.tide.turn()
 	check(game.tide.phase == "quake" and game.tide.soft() < 1.0, "в толчок дома держатся хуже")
 	game.tide.land({"k": "crack", "p": game.pos, "r": 42.0})
 	check(game.hp < 100.0, "трещина бьёт того, кто внизу")
+	game.tide.turn(); game.tide.turn()
+	check(game.tide.phase == "vein" and game.tide.gold().size() > 6 and game.tide.goal() != null, "жила легла")
+	game.deep.gems = game.deep.gems.filter(func(q): return not q.has("vein"))
+	var before_xp: float = game.level + game.xp / game.need()
+	game.tide.step(0.01)
+	check(game.tide.phase == "" and game.level + game.xp / game.need() > before_xp + 0.2, "целая жила дала опыт")
+	game.tide.turn(); game.tide.turn()
+	var twice := false
+	for i in 40:
+		var was_p: String = game.tide.last
+		if game.tide.phase != "": game.tide.turn()
+		game.tide.turn()
+		twice = twice or was_p == game.tide.last
+	check(not twice, "повороты не повторяются подряд")
+
+	# вожаки
+	for who in Tune.CHAMPS:
+		fresh()
+		game.perks = {"maw": 2, "guns": 5, "rockets": 1}
+		game.picks = 0
+		game.wrath.call_champ(who)
+		var boss_q: Dictionary = game.wrath.champ()
+		check(boss_q.champ == who and boss_q.hp > 10, "вожак пришёл: " + who)
+		check(game.hud.aims.cards().any(func(q): return q.h == "ВОЖАК"), "вожак на панели")
+		game.wrath.send()
+		check(not game.wrath.champ().is_empty(), "вожак не теряется")
+		game.clock += 1.0
+		for i in 26:
+			game.clock += 1.0
+			if i == 20: check(not game.wrath.champ().is_empty(), "вожак держит двадцать ударов")
+			if who == "alpha": game.wrath.bite(boss_q.p, 5.0, 9999.0)
+			else: game.hurt(boss_q, 9999.0)
+		check(game.wrath.champ().is_empty() and game.prize == 1 and game.picks == 1, "вожак съеден, есть редкий выбор")
+		game.ask()
+		check(game.offer.size() == 3 and game.offer.has("maw"), "редкий выбор: своё на столе")
+		game.take(game.offer.find("maw"))
+		check(game.up("maw") == 4 and game.prize == 0 and game.picks == 1, "плюс два ранга, дальше развилка")
+		game.ask()
+		check(game.fork_offer(), "развилка сразу")
+		game.take(0)
+		check(game.picks == 0 and not game.choosing, "выбор закончен")
+	fresh()
+	game.wrath.call_champ("tank")
+	game.clock += Tune.CHAMP.stay + 1.0
+	game.wrath.step(0.01)
+	check(game.wrath.champ().is_empty() and game.prize == 0, "вожак ушёл, если тянуть")
 
 	# цели чередуются: верх, низ
 	fresh()
@@ -551,6 +610,14 @@ func run() -> void:
 	check(game.goals.done == 1 and game.goals.key == "", "цель засчитана")
 	game.goals.next()
 	check(game.goals.key == "gems" and game.goals.mark() != null, "вторая цель внизу, стрелка ведёт")
+	var row := []
+	for upper in [true, false]:
+		for i in 12: row.append(game.goals.draw(upper))
+	check(range(1, 24).all(func(i): return row[i] != row[i - 1]), "задания не повторяются подряд")
+	game.goals.done = 20
+	game.goals.pace = {"floors": 5.0, "fell": 0.01, "folk": 99.0}
+	check(game.goals.amount("floors") == 100 and game.goals.amount("fell") == 2 and game.goals.amount("folk") == 145, "задание по темпу игрока")
+	game.goals.done = 1
 	var shown: Array = game.hud.aims.cards()
 	check(shown.size() == 2 and shown[0].t == Tune.CITIES[0].gate.t and shown[1].n == "0 / 4", "панель: главная цель и задание")
 	game.cam.position = game.pos - Vector2(600, -300) / game.cam.zoom.x

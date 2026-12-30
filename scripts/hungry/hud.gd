@@ -281,7 +281,7 @@ func show_choice() -> void:
 	var full: int = g.fuse.cells().size()
 	var slots: int = g.slots()
 	var more: String = " · новое место на %d уровне" % Tune.SLOT_AT[slots] if slots < Tune.SLOT_AT.size() else ""
-	choice_title.text = "Куда ползём?" if trip else "%s: одно из двух, навсегда" % Tune.UPS[parent_of(g.offer[0])].n if fork else ("Выбери форму" if g.form.kind == "" else "%s: как расти дальше?" % Tune.FORMS[g.form.kind].n) if big else "Уровень %d · органы %d из %d%s" % [g.pick_level(), full, slots, more]
+	choice_title.text = "Куда ползём?" if trip else "%s: одно из двух, навсегда" % Tune.UPS[parent_of(g.offer[0])].n if fork else ("Выбери форму" if g.form.kind == "" else "%s: как расти дальше?" % Tune.FORMS[g.form.kind].n) if big else "Добыча вожака: орган вырастет сразу на %d ранга" % Tune.CHAMP.ranks if g.prize > 0 else "Уровень %d · органы %d из %d%s" % [g.pick_level(), full, slots, more]
 	for i in g.offer.size():
 		var k: String = g.offer[i]
 		var town: int = int(k.trim_prefix("city")) if trip else 0
@@ -482,9 +482,10 @@ func draw_bar() -> void:
 		arrow(to, ACC, true)
 	var storm: String = g.tide.label()
 	if storm != "":
-		put(storm, x, y, wd, 19, RED if g.tide.phase == "raid" else Color("#ff9f43"))
+		put(storm, x, y, wd, 19, g.tide.color())
 		y += 25
-		edges(0.12 + 0.06 * sin(g.now * 5))
+		if g.tide.phase in ["raid", "quake"]:
+			edges(0.12 + 0.06 * sin(g.now * 5))
 	if g.boss.on:
 		bar.draw_rect(Rect2(x - 4, y - 12, wd + 8, 20), BG)
 		bar.draw_rect(Rect2(x, y - 8, wd * g.boss.hp / g.boss.top, 12), RED)
@@ -493,6 +494,12 @@ func draw_bar() -> void:
 		arrow(g.boss.tail())
 	if g.combo >= 5:
 		put("×%d" % g.combo, x, y + 6, wd, 26, Color("#ffd58a"))
+	var big: Dictionary = g.wrath.champ()
+	if not big.is_empty():
+		arrow(big.p, RED)
+	var gold = g.tide.goal()
+	if gold != null:
+		arrow(gold, Color("#ffd58a"), true)
 	var at = g.events.mark()
 	if at != null:
 		arrow(at)

@@ -129,7 +129,7 @@ func step(dt: float) -> void:
 			q.p = q.p.move_toward(g.pos, 420.0 * dt * (2.0 if pull > 1.0 else 1.0))
 		if q.p.distance_to(g.pos) < g.bite_r() + 16 * scale():
 			gems.remove_at(i)
-			if q.cave.is_empty():
+			if q.cave.is_empty() and not q.has("vein"):
 				lost.append(g.clock + Tune.LOOSE_BACK)
 			take(q)
 	if not lost.is_empty() and lost[0] <= g.clock:
@@ -369,14 +369,14 @@ func draw(x0: float, x1: float) -> void:
 			body(b, s)
 
 func gem(q: Dictionary, s: float) -> void:
-	var c := tint(q.k)
+	var c := GOLD if q.has("vein") else tint(q.k)
 	var p: Vector2 = q.p + Vector2(0, 3 * sin(g.now * 2.5 + q.p.x))
 	var glow := 0.16 + 0.07 * sin(g.now * 4 + q.p.x)
 	g.draw_circle(p, 34 * s, Color(c, glow))
 	var wide: float = {"cocoon": 38.0, "heart": 34.0, "core": 46.0}.get(q.k, 38.0) * s
 	if q.k == "heart":
 		wide *= 1.0 + 0.08 * sin(g.now * 6)
-	g.part(q.k, p, wide, 0.12 * sin(g.now * 3) if q.k == "cocoon" else 0.0)
+	g.part(q.k, p, wide, 0.12 * sin(g.now * 3) if q.k == "cocoon" else 0.0, false, Color(2.0, 1.25, 0.5) if q.has("vein") else Color.WHITE)
 
 func body(b: Dictionary, s: float) -> void:
 	var white: bool = b.hit > 0

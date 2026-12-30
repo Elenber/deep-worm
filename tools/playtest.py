@@ -95,6 +95,9 @@ def report(rows):
     packs = [f"{'пришла' if r['k'] == 'come' else 'съедена'} {clock(r['t'])}" for r in rows if r["e"] == "pack"]
     if packs:
         print("  стаи: " + ", ".join(packs))
+    champs = [f"{r['who']} {({'come': 'пришёл', 'eaten': 'съеден', 'gone': 'ушёл'})[r['k']]} {clock(r['t'])}" for r in rows if r["e"] == "champ"]
+    if champs:
+        print("  вожаки: " + ", ".join(champs))
     picks = [r for r in rows if r["e"] == "pick"]
     if picks:
         print("  выбирал: " + ", ".join(r["k"] for r in picks) + f"; думал в среднем {sum(r['sec'] for r in picks) / len(picks):.1f} с")

@@ -13,6 +13,8 @@ var star := 0
 var wave_cd := 6.0
 var wave := 0
 var pack_cd := 0.0       # до следующей стаи
+var champ_cd := 0.0      # до следующего вожака
+var champ_was := ""
 var hunters: Array = []  # {p, v, a, hp, max, segs, cd, rest, t, hit, air}
 
 func _init(game) -> void:
@@ -24,6 +26,8 @@ func reset(from := 0.0) -> void:
 	star = int(from)
 	wave_cd = 7.0
 	pack_cd = Tune.PACK.first
+	champ_cd = Tune.CHAMP.first
+	champ_was = ""
 	hunters = []
 
 ## Во сколько раз больнее и живучее люди при нынешней злости.
@@ -52,6 +56,18 @@ func step(dt: float) -> void:
 	if pack_cd <= 0:
 		pack_cd = Tune.PACK.every
 		pack()
+	var big := champ()
+	if not big.is_empty():
+		if g.clock > big.leave:
+			hunters.erase(big)
+			g.foes.erase(big)
+			g.hud.flash(Tune.CHAMPS[big.champ].n + ": ушёл")
+			g.rec.note("champ", {"k": "gone", "who": big.champ})
+	elif not g.boss.on:
+		champ_cd -= dt
+		if champ_cd <= 0:
+			champ_cd = Tune.CHAMP.every
+			call_champ()
 	wave_cd -= dt
 	if wave_cd <= 0:
 		wave_cd = maxf(4.5, 10.0 - anger * 0.5) * (1.6 if g.boss.on else 1.0)
@@ -65,7 +81,7 @@ func count(k: String) -> int:
 
 func send() -> void:
 	# карта большая: отставшие не держат место новых
-	g.foes = g.foes.filter(func(f): return f.k == "bunker" or absf(f.p.x - g.pos.x) < 3200)
+	g.foes = g.foes.filter(func(f): return f.k == "bunker" or f.has("champ") or absf(f.p.x - g.pos.x) < 3200)
 	var side := 1.0 if randf() < 0.5 else -1.0
 	if anger >= 1:
 		var n := mini(5 + int(anger * 2.5), 60 - count("mob"))
@@ -82,6 +98,55 @@ func send() -> void:
 	if anger >= 4 and wave % 2 == 1:
 		for i in mini(1 + int((anger - 4) * 0.35), 2 + int((anger - 4) * 0.6) - hunters.size()):
 			hatch(edge(side if i % 2 == 0 else -side, i * 70.0))
+
+## Вожак, который сейчас в городе; пусто — никого.
+func champ() -> Dictionary:
+	for list in [hunters, g.foes]:
+		for q in list:
+			if q.has("champ"):
+				return q
+	return {}
+
+func call_champ(who := "") -> void:
+	if who == "":
+		who = Tune.CHAMPS.keys().filter(func(k): return k != champ_was).pick_random()
+	champ_was = who
+	var u: Dictionary = Tune.CHAMPS[who]
+	var x := edge(1.0 if randf() < 0.5 else -1.0, 0.0)
+	var q: Dictionary
+	if who == "alpha":
+		hatch(x)
+		q = hunters[-1]
+	else:
+		g.add_foe(who, x, g.line_at(x) - 260 if who == "drone" else 0.0)
+		q = g.foes[-1]
+	q.champ = who
+	q.hp *= u.hp
+	q.max = q.hp
+	q.leave = g.clock + Tune.CHAMP.stay
+	g.hud.flash(u.say, RED)
+	g.snd.play("alarm")
+	g.rec.note("champ", {"k": "come", "who": who})
+
+## Вожак съеден: редкий выбор вне уровня.
+func champ_done(q: Dictionary) -> void:
+	g.prize += 1
+	g.picks += 1
+	g.mend(g.hp_max() * Tune.CHAMP.heal)
+	g.slow = 0.35
+	g.shake = 16.0
+	g.rings.append({"p": q.p, "l": 1.4, "r": 320.0})
+	g.hud.flash(Tune.CHAMPS[q.champ].n + ": съеден!", Color("#ffd58a"))
+	g.snd.play("bigboom")
+	g.rec.note("champ", {"k": "eaten", "who": q.champ})
+
+## Вожака не снести одним ударом, как бы ни вырос червь.
+static func soak(q: Dictionary, d: float) -> float:
+	return minf(d, q.max * Tune.CHAMP.cap) if q.has("champ") else d
+
+## Во сколько раз враг крупнее обычного.
+static func big(q: Dictionary) -> float:
+	return Tune.CHAMPS[q.champ].big if q.has("champ") else 1.5 if q.has("fly") else 1.0
 
 ## Стая: приходит сразу вся, с одной стороны. Съел всех — награда.
 func pack() -> void:
@@ -144,19 +209,20 @@ func crawl(h: Dictionary, dt: float) -> void:
 	h.p.x = clampf(h.p.x, 20, g.WW - 20)
 	h.p.y = minf(h.p.y, g.WH - 30)
 	var lead: Vector2 = h.p
+	var gap := 17.0 * big(h)
 	for i in h.segs.size():
 		var q: Vector2 = h.segs[i]
-		if q.distance_to(lead) > 17:
-			q = lead + (q - lead).normalized() * 17
+		if q.distance_to(lead) > gap:
+			q = lead + (q - lead).normalized() * gap
 		h.segs[i] = q
 		lead = q
 	if h.cd <= 0 and h.rest <= 0:
-		var r: float = 13.0 * g.size() + 12
+		var r: float = 13.0 * g.size() + 12 * big(h)
 		for i in range(1, g.segs.size()):
 			if g.segs[i].distance_to(h.p) < r:
 				h.cd = 1.2
 				h.rest = 0.9
-				g.wound(Tune.HUNTER.bite, h.p, "червяки-охотники")
+				g.wound(Tune.HUNTER.bite * (Tune.CHAMP.bite if h.has("champ") else 1.0), h.p, "червяки-охотники")
 				break
 
 ## Червь бьёт охотников в круге: по голове и по хвосту.
@@ -164,13 +230,13 @@ func bite(p: Vector2, r: float, dmg: float) -> void:
 	for h in hunters.duplicate():
 		if h.t > g.clock:
 			continue
-		var near: bool = h.p.distance_to(p) < r + 14
+		var near: bool = h.p.distance_to(p) < r + 14 * big(h)
 		for q in h.segs:
-			near = near or q.distance_to(p) < r + 8
+			near = near or q.distance_to(p) < r + 8 * big(h)
 		if not near:
 			continue
 		h.t = g.clock + 0.12
-		h.hp -= dmg
+		h.hp -= soak(h, dmg)
 		h.hit = 0.1
 		h.rest = maxf(h.rest, 0.35)
 		if h.hp <= 0:
@@ -180,18 +246,21 @@ func bite(p: Vector2, r: float, dmg: float) -> void:
 			g.say(h.p + Vector2(0, -24), "червяк съеден", Color("#a6ed91"))
 			g.burst(h.p, 16, RED, 320)
 			g.snd.play("boom")
+			if h.has("champ"):
+				champ_done(h)
 			if h.pack and not hunters.any(func(q): return q.pack):
 				pack_done()
 
 func draw() -> void:
 	var steel := Color(1.3, 1.25, 1.45)   # темнее под землёй их не видно
 	for h in hunters:
-		var tint: Color = Color(2.4, 2.4, 2.4) if h.hit > 0 else (Color(1.7, 1.35, 0.8) if h.pack else steel)   # стая золотистая
+		var tint: Color = Color(2.4, 2.4, 2.4) if h.hit > 0 else (Color(1.7, 1.35, 0.8) if h.pack else Color(1.9, 0.75, 0.8) if h.has("champ") else steel)   # стая золотистая
+		var b := big(h)
 		for i in range(h.segs.size() - 1, -1, -1):
 			var lead: Vector2 = h.p if i == 0 else h.segs[i - 1]
 			var a: float = (lead - h.segs[i]).angle()
-			g.part("hunter_tail" if i == h.segs.size() - 1 else "hunter_seg", h.segs[i], 34, a, false, tint, Vector2(1, -1.0 if cos(a) < 0 else 1.0))
-		g.part("hunter", h.p + Vector2.from_angle(h.a) * 8, 52, h.a, false, tint, Vector2(1, -1.0 if cos(h.a) < 0 else 1.0))
+			g.part("hunter_tail" if i == h.segs.size() - 1 else "hunter_seg", h.segs[i], 34 * b, a, false, tint, Vector2(1, -1.0 if cos(a) < 0 else 1.0))
+		g.part("hunter", h.p + Vector2.from_angle(h.a) * 8, 52 * b, h.a, false, tint, Vector2(1, -1.0 if cos(h.a) < 0 else 1.0))
 		if h.hp < h.max:
-			g.draw_rect(Rect2(h.p + Vector2(-17, -30), Vector2(34, 5)), INK)
-			g.draw_rect(Rect2(h.p + Vector2(-16, -29), Vector2(32 * h.hp / h.max, 3)), RED)
+			g.draw_rect(Rect2(h.p + Vector2(-17, -30) * b, Vector2(34, 5) * b), INK)
+			g.draw_rect(Rect2(h.p + Vector2(-16, -29) * b, Vector2(32 * maxf(0.0, h.hp) / h.max, 3) * b), RED)

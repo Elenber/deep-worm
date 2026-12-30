@@ -1,16 +1,19 @@
 extends RefCounted
-## Прилив и отлив опасности: налёт гонит червя под землю, толчок — наверх.
+## Повороты захода: налёт гонит червя под землю, толчок — наверх, рой зовёт в воздух, жила — вглубь.
+## Первый круг всегда один и тот же, дальше порядок и паузы случайные.
 ## Здесь же все удары с предупреждением: снаряд, трещина, глубинная бомба.
 
 const Tune := preload("res://scripts/hungry/tune.gd")
 const RED := Color("#ed629f")
 const FIRE := Color("#ff9f43")
-const ORDER := ["", "raid", "", "quake"]
+const GOLD := Color("#ffd58a")
+const ORDER := ["raid", "swarm", "quake", "vein"]
 
 var g
-var phase := ""          # "" — затишье, raid — налёт, quake — толчок
+var phase := ""          # "" — затишье, raid — налёт, quake — толчок, swarm — рой, vein — жила
 var left := 0.0
-var at := 0
+var queue: Array = []    # что ещё будет в этом круге
+var last := ""
 var cd := 0.0
 var under := 0.0         # сколько червь не показывается наверху
 var hits: Array = []     # {k: shell | crack | charge, p, r, t, full}
@@ -19,7 +22,8 @@ func _init(game) -> void:
 	g = game
 
 func reset() -> void:
-	at = 0
+	queue = ORDER.duplicate()
+	last = ""
 	phase = ""
 	left = Tune.TIDE.first
 	cd = 0.0
@@ -34,10 +38,19 @@ func step(dt: float) -> void:
 		turn()
 	cd -= dt
 	under = 0.0 if g.air else under + dt
+	g.foes = g.foes.filter(func(f): return not f.has("fly") or absf(f.p.x - g.pos.x) < 2600)
+	if phase == "vein" and gold().is_empty():
+		g.learn(g.need() * Tune.TIDE.gold)
+		g.hud.flash("Жила съедена!", GOLD)
+		g.snd.play("unlock")
+		turn()
 	if cd <= 0:
 		cd = maxf(0.34, 0.8 - g.town_time / 2000.0)
 		var ahead: float = g.pos.x + g.vel.x * randf_range(0.3, 1.0)
-		if phase == "raid":
+		if phase == "swarm":
+			cd = 0.5
+			bee()
+		elif phase == "raid":
 			mark("shell", Vector2(ahead + randf_range(-160, 160), 0), 85.0, 1.0)
 		elif phase == "quake" and not g.air:
 			mark("crack", Vector2(ahead + randf_range(-60, 60), 0), 42.0, 1.05)
@@ -54,9 +67,20 @@ func step(dt: float) -> void:
 			land(h)
 
 func turn() -> void:
-	at = (at + 1) % ORDER.size()
-	phase = ORDER[at]
-	left = {"raid": Tune.TIDE.raid, "quake": Tune.TIDE.quake}.get(phase, Tune.TIDE.rest)
+	if phase != "":
+		if phase == "vein":   # не успел — остыла
+			g.deep.gems = g.deep.gems.filter(func(q): return not q.has("vein"))
+		phase = ""
+		left = randf_range(Tune.TIDE.rest[0], Tune.TIDE.rest[1])
+	else:
+		if queue.is_empty():
+			queue = ORDER.duplicate()
+			queue.shuffle()
+			if queue[0] == last:
+				queue.push_back(queue.pop_front())
+		phase = queue.pop_front()
+		last = phase
+		left = Tune.TIDE[phase]
 	cd = 1.2
 	g.rec.note("tide", {"k": phase})
 	if phase == "raid":
@@ -66,6 +90,45 @@ func turn() -> void:
 		g.hud.flash("Толчок! Наверх: дома трещат", FIRE)
 		g.shake = 18
 		g.snd.play("bigboom")
+	elif phase == "swarm":
+		g.hud.flash("Рой! Каждый дрон возвращает рывок", GOLD)
+		g.snd.play("alarm")
+	elif phase == "vein":
+		lay()
+		g.hud.flash("Золотая жила! Съешь, пока не остыла", GOLD)
+		g.snd.play("unlock")
+
+## Дрон роя: летит над городом насквозь и не стреляет.
+func bee() -> void:
+	var dir := 1.0 if randf() < 0.5 else -1.0
+	var x: float = g.pos.x - dir * (640.0 / g.cam.zoom.x + 80.0)
+	g.add_foe("drone", x, g.line_at(x) - randf_range(70, 270) * sqrt(g.size()))
+	g.foes[-1].fly = dir
+
+## Жила: цепочка самородков волной, начинается недалеко впереди.
+func lay() -> void:
+	var dir: float = signf(g.vel.x) if absf(g.vel.x) > 20 else 1.0
+	if g.pos.x + dir * 1300 < 150 or g.pos.x + dir * 1300 > g.right() - 150:
+		dir = -dir
+	for i in 11:
+		var x: float = clampf(g.pos.x + dir * (320 + i * 85), 80, g.right() - 80)
+		var p := Vector2(x, g.line_at(x) + 330 + 120 * sin(i * 0.75))
+		if not g.deep.lava.any(func(v): return v.p.distance_to(p) < v.r + 60):
+			g.deep.gems.append({"p": p, "k": "ore", "cave": {}, "vein": true})
+
+func gold() -> Array:
+	return g.deep.gems.filter(func(q): return q.has("vein"))
+
+## Куда ведёт поворот: ближний самородок жилы.
+func goal():
+	var best = null
+	for q in gold():
+		if best == null or q.p.distance_to(g.pos) < best.distance_to(g.pos):
+			best = q.p
+	return best
+
+func color() -> Color:
+	return {"raid": RED, "quake": FIRE}.get(phase, GOLD)
 
 func mark(k: String, p: Vector2, r: float, t: float) -> void:
 	p.x = clampf(p.x, 40, g.right() - 40)
@@ -97,7 +160,7 @@ func soft() -> float:
 	return Tune.TIDE.soft if phase == "quake" else 1.0
 
 func label() -> String:
-	return {"raid": "Налёт: прячься внизу · %d", "quake": "Толчок: выбирайся наверх · %d"}[phase] % ceili(left) if phase != "" else ""
+	return {"raid": "Налёт: прячься внизу · %d", "quake": "Толчок: выбирайся наверх · %d", "swarm": "Рой: лови дронов рывками · %d", "vein": "Золотая жила внизу · %d"}[phase] % ceili(left) if phase != "" else ""
 
 func draw() -> void:
 	for h in hits:

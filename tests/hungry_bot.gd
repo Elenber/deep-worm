@@ -89,6 +89,9 @@ func pick():
 	var at = game.events.mark()
 	if at != null and at.x > 60 and at.x < game.WW - 60 and absf(at.x - game.pos.x) < 800:
 		return {"x": at.x + game.events.cars[0].dir * game.events.cars[0].v * 0.4, "list": [{"y": at.y}]}
+	var big: Dictionary = game.wrath.champ()
+	if not big.is_empty() and absf(big.p.x - game.pos.x) < 900:
+		return {"x": big.p.x, "list": [{"y": big.p.y}]}
 	if game.boss.on:
 		return {"x": game.boss.tail().x, "list": [{"y": game.boss.tail().y}], "boss": true}
 	var open: bool = game.map.has("capital") and game.city.gens() == 0
@@ -122,12 +125,14 @@ func dive(n: int) -> bool:
 			return false
 	elif game.boss.on or game.tide.phase == "quake" or game.air:
 		return false
-	var down: bool = game.lesson.key() == "gem" or game.tide.phase == "raid" or game.goals.key in ["gems", "beasts", "nest", "cocoon"] or game.hp < game.hp_max() * 0.4
+	var down: bool = game.lesson.key() == "gem" or game.tide.phase in ["raid", "vein"] or game.goals.key in ["gems", "beasts", "nest", "cocoon"] or game.hp < game.hp_max() * 0.4
 	if not down or game.tide.under > 13 and game.tide.phase != "raid":
 		return false
 	var to = null
 	if game.goals.key in ["beasts", "nest", "cocoon"] and game.hp > game.hp_max() * 0.5:
 		to = game.goals.mark()
+	if game.tide.phase == "vein":
+		to = game.tide.goal()
 	if to == null:
 		to = game.deep.nearest(["ore", "heart", "core"])
 	if to == null:

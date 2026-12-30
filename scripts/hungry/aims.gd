@@ -11,7 +11,7 @@ const RED := Color("#ed629f")
 const GOLD := Color("#ffd58a")
 const EDGE := Color("#39466b")
 const NEW := 3.0             # сколько секунд новое задание подсвечено
-const PICS := {"floors": "head_maw", "fell": "seg_slam", "folk": "folk_0", "combo": "seg_wings",
+const PICS := {"floors": "head_maw", "fell": "seg_slam", "folk": "folk_0", "combo": "seg_wings", "dash": "seg_rail",
 	"gems": "ore", "beasts": "grub", "nest": "beetle", "cocoon": "cocoon"}
 
 var hud
@@ -38,6 +38,9 @@ func cards() -> Array:
 			"sub": "Награда: опыт и +%d здоровья" % Tune.GOAL.heal, "k": float(q.have) / q.want, "pic": PICS[q.key], "c": ACC, "new": clampf(1.0 - (g.now - q.born) / NEW, 0, 1)})
 	elif q.done > 0 and q.last != "":
 		out.append({"h": "ЗАДАНИЕ ВЫПОЛНЕНО", "t": q.LIST[q.last].t, "n": "", "sub": "Сейчас будет новое", "k": 1.0, "pic": PICS[q.last], "c": GOLD})
+	var big: Dictionary = g.wrath.champ()
+	if not big.is_empty():
+		out.append({"h": "ВОЖАК", "t": Tune.CHAMPS[big.champ].n, "n": "уйдёт через %d" % ceili(maxf(0, big.leave - g.clock)), "sub": "Награда: +%d ранга органу" % Tune.CHAMP.ranks, "k": maxf(0, big.hp) / big.max, "pic": Tune.CHAMPS[big.champ].art, "c": RED})
 	var pack: int = g.wrath.hunters.filter(func(h): return h.pack).size()
 	if pack > 0:
 		out.append({"h": "СТАЯ ОХОТНИКОВ", "t": "Съешь всю стаю", "n": "ещё %d" % pack, "sub": "Награда: опыт и +%d здоровья" % Tune.PACK.heal, "k": -1.0, "pic": "hunter", "c": RED})

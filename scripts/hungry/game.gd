@@ -66,6 +66,7 @@ var perks := {}           # способности захода: имя -> ур�
 var level := 1
 var xp := 0.0
 var picks := 0            # сколько выборов ещё не сделано
+var prize := 0            # из них добыча вожака: орган растёт сразу на два ранга
 var offer: Array = []
 var choosing := false
 var resting := false     # открыт экран итогов между городами
@@ -290,6 +291,9 @@ func make_offer() -> void:
 			return
 	var all: Array = Tune.UPS.keys().filter(perk_open)
 	all.shuffle()
+	if prize > 0:   # сперва то, что уже выращено
+		offer = (all.filter(func(k): return up(k) > 0) + all.filter(func(k): return up(k) == 0)).slice(0, 3)
+		return
 	# пока есть места, всегда можно и вырастить своё, и взять новое
 	var own: Array = all.filter(func(k): return up(k) > 0)
 	var fresh: Array = all.filter(func(k): return up(k) == 0)
@@ -314,6 +318,7 @@ func ask() -> void:
 	make_offer()
 	if offer.is_empty():
 		picks = 0
+		prize = 0
 		mend(30)
 		return
 	choosing = true
@@ -335,7 +340,13 @@ func take(i: int) -> void:
 	if form_offer():
 		form.take(k)
 	else:
-		perks[k] = up(k) + 1
+		var more := 1
+		if prize > 0 and Tune.UPS.has(k):
+			prize -= 1
+			more = mini(Tune.CHAMP.ranks, Tune.RANKS - up(k))
+		perks[k] = up(k) + more
+		if more > 1 and up(k) >= Tune.FORK_AT and fork_of(k) == "":
+			picks += 1   # дорос до развилки — выбирай сразу
 		if Tune.HYBRIDS.has(k):
 			fuse.fused(k)
 	match k:
@@ -508,6 +519,7 @@ func reset(from := 0) -> void:
 	level = 1
 	xp = 0.0
 	picks = 0
+	prize = 0
 	choosing = false
 	swaps = 1 + den("swap")
 	killed = 0
@@ -942,6 +954,7 @@ func move(dt: float) -> void:
 		if press and dashes > 0:
 			if leaps > 0 or not fuse.on("swift"):
 				dashes -= 1
+			goals.did("dash")
 			form.dashed()
 			rec.acc.dash += 1
 			lesson.did("dash")
@@ -1041,7 +1054,7 @@ func eat(dt: float) -> void:
 		shake = maxf(shake, 3.0 + res.y)
 	strike(pos, r, power())
 	for f in foes.duplicate():
-		if f.t < clock and f.p.distance_to(pos) < r + 16:
+		if f.t < clock and f.p.distance_to(pos) < r + 16 * wrath.big(f):
 			f.t = clock + 0.12
 			hurt(f, power() * 1.5)
 	for i in range(folk.size() - 1, -1, -1):
@@ -1194,11 +1207,15 @@ func add_foe(k: String, x: float, y: float) -> void:
 	foes.append({"k": k, "p": Vector2(x, y), "hp": Tune.FOES[k].hp * wrath.tough(), "cd": randf_range(1, 2.5), "t": 0.0, "hit": 0.0, "side": 1.0, "v": randf_range(0.8, 1.25), "c": [Color("#ed8fb4"), Color("#ffd58a"), Color("#d98a6a"), Color("#a7aecf")].pick_random(), "n": randi() % 4})
 
 func hurt(f: Dictionary, d: float) -> void:
-	f.hp -= d
+	f.hp -= wrath.soak(f, d)
 	f.hit = 0.1
 	if f.hp <= 0 and foes.has(f):
 		foes.erase(f)
 		lesson.did(f.k)
+		if f.has("champ"):
+			wrath.champ_done(f)
+		elif f.has("fly"):
+			learn(need() * Tune.TIDE.bee)
 		tally.folk += 1
 		swallow(f.p, Tune.FOES[f.k].food * (2 if up("hunt") else 1), Color("#ed629f"))
 		if up("hunt"):
@@ -1213,8 +1230,14 @@ func step_foes(dt: float) -> void:
 		f.hit -= dt
 		var d: float = pos.x - f.p.x
 		f.side = signf(d) if d != 0 else 1.0
+		if f.has("fly"):
+			f.side = f.fly
+			f.p += Vector2(f.fly * 240, sin(now * 5 + f.v * 30) * 60) * dt
+			continue
 		if f.k == "drone":
 			var to := Vector2(pos.x - f.side * 260, minf(line_at(pos.x) - 200, pos.y - 90))
+			if f.has("champ"):
+				to.y = line_at(pos.x) - 140
 			f.p = f.p.move_toward(to, 120 * dt) + Vector2(0, sin(now * 3 + f.p.x * 0.01) * 14 * dt)
 		else:
 			if f.k == "tank" and absf(d) > 260:
@@ -1230,7 +1253,9 @@ func step_foes(dt: float) -> void:
 				continue
 			f.cd = Tune.FOES[f.k].rate * randf_range(0.8, 1.2)
 			var from: Vector2 = f.p + Vector2(f.side * 16, -16 if f.k != "drone" else 4) if f.k != "mob" else f.p + Vector2(0, -14)
-			shots.append({"p": from, "v": (aim - from).normalized().rotated(randf_range(-0.07, 0.07)) * 330, "l": 2.4, "d": Tune.FOES[f.k].bite, "by": Tune.FOES[f.k].by, "mine": false})
+			for i in 5 if f.has("champ") else 1:   # вожак бьёт веером
+				var fan: float = (i - 2) * 0.24 if f.has("champ") else 0.0
+				shots.append({"p": from, "v": (aim - from).normalized().rotated(fan + randf_range(-0.07, 0.07)) * 330, "l": 2.4, "d": Tune.FOES[f.k].bite, "by": Tune.FOES[f.k].by, "mine": false})
 			snd.play("gun", from.distance_to(pos) + 250, 0.7)
 
 ## Ближайшая часть червя над землёй, по которой можно стрелять.
@@ -1491,7 +1516,14 @@ func _draw() -> void:
 			draw_mob(f)
 			continue
 		var tint := Color(2.4, 2.4, 2.4) if f.hit > 0 else Color.WHITE
-		part(f.k, f.p + Vector2(0, 2), Tune.FOES[f.k].w, 0, f.k != "drone", tint, Vector2(f.side, 1))
+		if f.hit <= 0:
+			tint = Color(1.7, 0.75, 0.75) if f.has("champ") else Color(1.6, 1.3, 0.7) if f.has("fly") else tint
+		var b: float = wrath.big(f)
+		part(f.k, f.p + Vector2(0, 2), Tune.FOES[f.k].w * b, 0, f.k != "drone", tint, Vector2(f.side, 1))
+		if f.has("champ"):
+			var top: Vector2 = f.p + Vector2(-40, -34 * b)
+			draw_rect(Rect2(top, Vector2(80, 9)), Color("#191b32"))
+			draw_rect(Rect2(top + Vector2(2, 2), Vector2(76 * maxf(0.0, f.hp) / f.max, 5)), Color("#ed629f"))
 	events.draw()
 	wrath.draw()
 	boss.draw()
