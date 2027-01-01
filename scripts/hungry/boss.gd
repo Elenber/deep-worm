@@ -23,6 +23,7 @@ var hit := 0.0
 var shield_say := 0.0
 var wakes := 0           # сколько раз вылезал в этом городе
 var slain := 0
+var warned := 0         # о скольких уже предупредили
 var mad := false         # осталось меньше половины здоровья
 
 func _init(game) -> void:
@@ -33,6 +34,7 @@ func reset() -> void:
 	dead = false
 	segs = []
 	wakes = 0
+	warned = 0
 	slain = 0
 
 func title() -> String:
@@ -54,10 +56,15 @@ func wake(x: float) -> void:
 	mode = "hunt"
 	again = false
 	t = 3.5
-	cd = 1.5
+	cd = 2.5
+	g.wrath.clear_for_boss()
 	g.hud.flash(title() + "! Бей в хвост!", RED)
 	g.shake = 18
 	g.snd.play("bigboom")
+
+## Злость усиливает её удары только до предела: больно, но не насмерть с порога.
+func hard() -> float:
+	return minf(g.wrath.hard(), (Tune.DUEL.king if g.map.has("capital") else Tune.DUEL.hard) + maxi(0, wakes - 1))
 
 func tail() -> Vector2:
 	return segs[-1] if not segs.is_empty() else p
@@ -131,9 +138,8 @@ func next() -> void:
 			if mode == "spit":
 				t = 4.0
 			elif mode == "call":
-				if g.wrath.hunters.size() < 5:
-					g.wrath.hatch(p.x - 80)
-					g.wrath.hatch(p.x + 80)
+				for i in Tune.DUEL.pack - g.wrath.hunters.size():
+					g.wrath.hatch(p.x + 80 * (i * 2 - 1))
 				g.snd.play("alarm")
 				mode = "hunt"
 				t = 3.0

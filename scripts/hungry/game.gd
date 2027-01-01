@@ -915,7 +915,12 @@ func step(dt: float) -> void:
 			level += 1
 			picks += 1
 			hud.flash("Матка мертва! +уровень")
-		if not boss.on and town_time > Tune.BOSS_AT + Tune.BOSS_EVERY * boss.wakes:
+		var due: float = Tune.BOSS_AT + Tune.BOSS_EVERY * boss.wakes - town_time
+		if not boss.on and due < Tune.DUEL.warn and boss.warned == boss.wakes:
+			boss.warned += 1
+			hud.flash("Земля дрожит: близко Матка! Подлечись", Color("#ed629f"))
+			snd.play("alarm")
+		if not boss.on and due < 0:
 			boss.wake(clampf(pos.x + (700 if pos.x < WW / 2 else -700), 200, WW - 200))
 		if not passed and gate_have() >= gate_need():
 			town_done()
@@ -1359,8 +1364,9 @@ func wound(d: float, p: Vector2, by := "") -> void:
 		later.append({"t": clock + 0.05, "p": pos, "r": 130.0 * sqrt(size()), "d": power() * 1.8})
 	if form.kind == "drill" and not air:
 		d *= Tune.SKIN
-	d *= wrath.hard() * (1.0 - Tune.ARMOR_RANK * up("armor")) * (1.0 - 0.02 * den("dodge"))
+	d *= (boss.hard() if by == boss.title() else wrath.hard()) * (1.0 - Tune.ARMOR_RANK * up("armor")) * (1.0 - 0.02 * den("dodge"))
 	hp -= d
+	safe = clampf(Tune.SAFE.from + Tune.SAFE.k * d / hp_max(), Tune.SAFE.from, Tune.SAFE.most)
 	hurt_by = by
 	rec.hurt(by, d)
 	tally.hurt[by] = tally.hurt.get(by, 0.0) + d

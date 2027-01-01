@@ -685,7 +685,30 @@ func run() -> void:
 	check(game.foes[0].hp < 99999.0 and game.foes[1].hp == 99999.0, "дальний танк удар снизу не достал")
 	check(game.later.size() == 6 and game.later[0].foe < game.later[0].r, "волны Разлома людей достают ближе")
 
-	# с шестой минуты стаи и вожаки крепче
+	# Матка: предупреждение, охотники уходят, удары злость усиливает только до предела
+	fresh()
+	game.town_time = Tune.BOSS_AT - 5.0
+	steps(1)
+	check(game.boss.warned == 1 and not game.boss.on, "о Матке предупредили заранее")
+	for i in 9: game.wrath.hatch(game.pos.x + 900)
+	game.wrath.champ_cd = 1.0
+	game.town_time = Tune.BOSS_AT
+	game.picks = 0
+	steps(1)
+	check(game.boss.on and game.wrath.hunters.is_empty() and game.wrath.champ_cd > 30.0, "перед Маткой охотники ушли, вожак не сразу")
+	game.boss.mode = "hunt"
+	for i in 12:
+		game.boss.mode = "hunt"
+		game.boss.next()
+	check(game.wrath.hunters.size() <= Tune.DUEL.pack, "Матка зовёт не больше двух охотников")
+	game.wrath.anger = 25.0
+	check(game.wrath.hard() > 5.0 and game.boss.hard() == Tune.DUEL.hard, "злость усиливает Матку до предела")
+	game.hp = game.hp_max(); game.safe = 0.0; game.shell = false; game.form.kind = ""
+	game.wound(Tune.BOSS.rush, game.pos, game.boss.title())
+	check(game.hp > game.hp_max() * 0.7, "бросок Матки снимает меньше трети здоровья")
+	check(game.safe > Tune.SAFE.from and game.safe <= Tune.SAFE.most, "после тяжёлого удара пауза длиннее")
+
+	# с четвёртой минуты стаи и вожаки крепче
 	fresh()
 	game.town_time = Tune.GROWN.at
 	game.wrath.pack()

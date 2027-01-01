@@ -148,8 +148,16 @@ func send() -> void:
 				var x := edge(side, i * 60.0)
 				g.add_foe("drone", x, g.line_at(x) - randf_range(180, 360))
 	if anger >= 4 and wave % 2 == 1:
-		for i in mini(1 + int((anger - 4) * 0.35), 2 + int((anger - 4) * 0.6) - hunters.size()):
+		for i in mini(1 + int((anger - 4) * 0.35), (Tune.DUEL.pack if g.boss.on else 2 + int((anger - 4) * 0.6)) - hunters.size()):
 			hatch(edge(side if i % 2 == 0 else -side, i * 70.0))
+
+## Матка гонит мелочь прочь и дерётся сама; вожаки возвращаются не сразу.
+func clear_for_boss() -> void:
+	for h in hunters:
+		g.burst(h.p, 8, RED, 200)
+	hunters = []
+	champ_cd = maxf(champ_cd, Tune.DUEL.rest)
+	wave_cd = maxf(wave_cd, 6.0)
 
 ## Вожак, который сейчас в городе; пусто — никого.
 func champ() -> Dictionary:
