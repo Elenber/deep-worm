@@ -27,7 +27,7 @@ func step(dt: float) -> void:
 		c.hit -= dt
 		c.p.x += c.dir * c.v * dt
 		c.p.y = g.line_at(c.p.x) if c.k in ["loco", "wagon", "ship"] else g.stand_at(c.p.x)
-		if (c.dir > 0 and c.p.x > minf(g.WW + 60.0, g.pos.x + 3000)) or (c.dir < 0 and c.p.x < maxf(-60.0, g.pos.x - 3000)):
+		if (c.dir > 0 and c.p.x > minf(g.right() + 60.0, g.pos.x + 3000)) or (c.dir < 0 and c.p.x < maxf(-60.0, g.pos.x - 3000)):
 			cars.remove_at(i)
 	if cars.is_empty() and not cur.is_empty():
 		close()
@@ -41,8 +41,8 @@ func start(k: String) -> void:
 	cars = []
 	cur = {"k": k, "total": 0, "eaten": 0}
 	# едут навстречу с той стороны, где больше города, и начинают за краем экрана
-	var dir: float = -1.0 if g.pos.x < g.WW / 2.0 else 1.0
-	var from: float = clampf(g.pos.x - dir * (640.0 / g.cam.zoom.x + 420.0), -20.0, g.WW + 20.0)
+	var dir: float = -1.0 if g.pos.x < g.right() / 2.0 else 1.0
+	var from: float = clampf(g.pos.x - dir * (640.0 / g.cam.zoom.x + 420.0), -20.0, g.right() + 20.0)
 	match k:
 		"convoy":
 			for i in 5:
@@ -54,7 +54,7 @@ func start(k: String) -> void:
 			for i in 5:
 				add("ship", from - dir * i * 70, dir, 130.0)
 		"fair":
-			var x: float = clampf(g.pos.x - dir * 1000, 400, g.WW - 400)
+			var x: float = clampf(g.pos.x - dir * 1000, 400, g.right() - 400)
 			for i in 4:
 				add("tent", x + (i - 1.5) * 95, 1.0, 0.0)
 			for i in 26:
@@ -81,6 +81,7 @@ func bite(p: Vector2, r: float, dmg: float) -> void:
 func eat(c: Dictionary) -> void:
 	cars.erase(c)
 	cur.eaten += 1
+	g.agony.ate(2)
 	var at: Vector2 = c.p + Vector2(0, -14)
 	g.swallow(at, Tune.CARS[c.k].food, RED, Tune.FOE_MEAL)
 	g.say(at + Vector2(0, -20), "+%d" % roundi(Tune.CARS[c.k].food * g.combo_k() * g.tasty()), Color("#a6ed91"))

@@ -104,6 +104,15 @@ def report(rows):
     picks = [r for r in rows if r["e"] == "pick"]
     if picks:
         print("  выбирал: " + ", ".join(r["k"] for r in picks) + f"; думал в среднем {sum(r['sec'] for r in picks) / len(picks):.1f} с")
+    grown = [f"{r['k']} {clock(r['t'])}" for r in rows if r["e"] == "evolve"]
+    if grown:
+        print("  эволюции: " + ", ".join(grown))
+    last = [f"{'выжил' if r['k'] == 'won' else 'не успел'} {clock(r['t'])} ({r['got']} из {r['need']})" for r in rows if r["e"] == "agony" and r["k"] != "come"]
+    if last:
+        print("  агония: " + ", ".join(last))
+    opened = [f"{r['k']} {clock(r['t'])}" for r in rows if r["e"] == "unlock"]
+    if opened:
+        print("  открыто: " + ", ".join(opened))
     low = [q["fps"] for t in by_town.values() for q in t if q["fps"] < 40]
     if low:
         print(f"  просадки кадров: {len(low)} снимков, худший {min(low)} к/с")
@@ -111,7 +120,9 @@ def report(rows):
 
 
 def main():
-    base = pathlib.Path(os.environ.get("APPDATA", "."), "Godot", "app_userdata", "Глубинный змей", "playtest")
+    home = pathlib.Path.home()
+    data = {"win32": pathlib.Path(os.environ.get("APPDATA", ".")) / "Godot", "darwin": home / "Library/Application Support/Godot"}.get(sys.platform, home / ".local/share/godot")
+    base = data / "app_userdata" / "Глубинный змей" / "playtest"
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", type=pathlib.Path, default=base)
     ap.add_argument("--last", type=int, default=0)

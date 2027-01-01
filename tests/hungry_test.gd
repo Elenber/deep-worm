@@ -1,5 +1,5 @@
 extends SceneTree
-## Проверка «Прожорливого»: рост, рывок, город, уровни, злость, охотники, логово, сохранение, экраны.
+## Проверка прежней игры «Прожорливый» (переключатель classic, новое проверяет arms_test): рост, рывок, город, уровни, злость, охотники, логово, сохранение, экраны.
 ## godot --headless --path . -s tests/hungry_test.gd
 
 const Tune := preload("res://scripts/hungry/tune.gd")
@@ -13,6 +13,7 @@ func check(ok: bool, what: String) -> void:
 
 func _initialize() -> void:
 	game = (load("res://scenes/hungry.tscn") as PackedScene).instantiate()
+	game.classic = true
 	root.add_child(game)
 	run()
 

@@ -135,20 +135,21 @@ func send() -> void:
 	# карта большая: отставшие не держат место новых
 	g.foes = g.foes.filter(func(f): return f.k == "bunker" or f.has("champ") or absf(f.p.x - g.pos.x) < 3200)
 	var side := 1.0 if randf() < 0.5 else -1.0
+	var k: float = g.num("crowd", 1.0)
 	if anger >= 1:
-		var n := mini(5 + int(anger * 2.5), 60 - count("mob"))
+		var n := mini(int((5 + int(anger * 2.5)) * k), int(60 * k) - count("mob"))
 		var both := anger >= 3 and wave % 3 == 0    # орава: сразу с двух сторон
 		for i in n * (2 if both else 1):
 			g.add_foe("mob", edge(side if not both or i % 2 == 0 else -side, i * 13.0), 0.0)
 	if anger >= 2:
-		for i in mini(1 + int(anger * 0.3), 3 + int(anger * 0.7) - count("tank")):
+		for i in mini(int((1 + int(anger * 0.3)) * k), int((3 + int(anger * 0.7)) * k) - count("tank")):
 			g.add_foe("tank", edge(-side, i * 80.0), 0.0)
 		if wave % 2 == 0:
-			for i in mini(1 + int(anger * 0.35), 2 + int(anger * 0.7) - count("drone")):
+			for i in mini(int((1 + int(anger * 0.35)) * k), int((2 + int(anger * 0.7)) * k) - count("drone")):
 				var x := edge(side, i * 60.0)
 				g.add_foe("drone", x, g.line_at(x) - randf_range(180, 360))
 	if anger >= 4 and wave % 2 == 1:
-		for i in mini(1 + int((anger - 4) * 0.35), 2 + int((anger - 4) * 0.6) - hunters.size()):
+		for i in mini(int((1 + int((anger - 4) * 0.35)) * k), int((2 + int((anger - 4) * 0.6)) * k) - hunters.size()):
 			hatch(edge(side if i % 2 == 0 else -side, i * 70.0))
 
 ## Вожак, который сейчас в городе; пусто — никого.
@@ -216,7 +217,7 @@ func pack() -> void:
 	g.rec.note("pack", {"k": "come", "n": hunters.size()})
 
 func pack_done() -> void:
-	g.learn(g.need() * Tune.PACK.xp)
+	g.learn(g.need() * g.num("pack", Tune.PACK.xp))
 	g.mend(Tune.PACK.heal)
 	g.hud.flash("Стая съедена! +%d здоровья" % Tune.PACK.heal, Color("#ffd58a"))
 	g.snd.play("unlock")
@@ -264,7 +265,7 @@ func crawl(h: Dictionary, dt: float) -> void:
 		h.v.y += 780 * dt
 		h.a = h.v.angle()
 	h.p += h.v * dt
-	h.p.x = clampf(h.p.x, 20, g.WW - 20)
+	h.p.x = clampf(h.p.x, 20, g.right() - 20)
 	h.p.y = minf(h.p.y, g.WH - 30)
 	var lead: Vector2 = h.p
 	var gap := 17.0 * big(h)
@@ -280,7 +281,7 @@ func crawl(h: Dictionary, dt: float) -> void:
 			if g.segs[i].distance_to(h.p) < r:
 				h.cd = 1.2
 				h.rest = 0.9
-				g.wound(Tune.HUNTER.bite * (Tune.CHAMP.bite if h.has("champ") else 1.0) * h.get("bite", 1.0), h.p, "червяки-охотники")
+				g.wound(Tune.HUNTER.bite * (Tune.CHAMP.bite if h.has("champ") else 1.0) * h.get("bite", 1.0), g.segs[i], "червяки-охотники", h.p)
 				break
 
 ## Червь бьёт охотников в круге: по голове и по хвосту.
@@ -294,20 +295,27 @@ func bite(p: Vector2, r: float, dmg: float) -> void:
 		if not near:
 			continue
 		h.t = g.clock + 0.12
-		h.hp -= soak(h, dmg)
-		h.hit = 0.1
 		h.rest = maxf(h.rest, 0.35)
-		if h.hp <= 0:
-			hunters.erase(h)
-			g.killed += 1
-			g.swallow(h.p, Tune.HUNTER.food, RED, Tune.FOE_MEAL)
-			g.say(h.p + Vector2(0, -24), "червяк съеден", Color("#a6ed91"))
-			g.burst(h.p, 16, RED, 320)
-			g.snd.play("boom")
-			if h.has("champ"):
-				champ_done(h)
-			if h.pack and not hunters.any(func(q): return q.pack):
-				pack_done()
+		harm(h, dmg)
+
+func harm(h: Dictionary, dmg: float) -> void:
+	if h.hp <= 0:
+		return
+	h.hp -= soak(h, dmg)
+	h.hit = 0.1
+	if h.hp <= 0:
+		hunters.erase(h)
+		g.killed += 1
+		g.agony.ate(2)
+		g.learn(Tune.HUNTER.food * g.num("kill", 0.0))
+		g.swallow(h.p, Tune.HUNTER.food, RED, Tune.FOE_MEAL)
+		g.say(h.p + Vector2(0, -24), "червяк съеден", Color("#a6ed91"))
+		g.burst(h.p, 16, RED, 320)
+		g.snd.play("boom")
+		if h.has("champ"):
+			champ_done(h)
+		if h.pack and not hunters.any(func(q): return q.pack):
+			pack_done()
 
 func draw() -> void:
 	var steel := Color(1.3, 1.25, 1.45)   # темнее под землёй их не видно

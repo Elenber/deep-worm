@@ -42,7 +42,7 @@ func build() -> void:
 	left = 0
 	full = 0
 	var x := 260.0
-	for q in g.map.quarters:
+	for q in quarters():
 		var end: float = x + q[1]
 		var kind: int = q[0]
 		if kind < 0:
@@ -58,6 +58,15 @@ func build() -> void:
 				break
 		x = end
 	full = left
+
+## Кварталы слева направо. Большой город — тот же план и его отражение: посередине остаётся пригород, где начинает червь.
+func quarters() -> Array:
+	var all: Array = g.map.quarters.duplicate()
+	if g.classic or g.map.has("calm") or g.map.has("capital"):
+		return all
+	var back := all.duplicate()
+	back.reverse()
+	return all + back
 
 ## Дом целиком, со своим силуэтом.
 func raise(x: float, kind: int, wide: int, high: int) -> void:

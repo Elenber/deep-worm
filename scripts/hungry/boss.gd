@@ -101,7 +101,7 @@ func step(dt: float) -> void:
 		v.y += 780 * dt
 		a = v.angle()
 	p += v * dt
-	p.x = clampf(p.x, 40, g.WW - 40)
+	p.x = clampf(p.x, 40, g.right() - 40)
 	if p.y > g.WH - 60:
 		p.y = g.WH - 60
 		a = -absf(a)
@@ -120,7 +120,7 @@ func step(dt: float) -> void:
 			var q: Vector2 = g.pos if i < 0 else g.segs[i]
 			if q.distance_to(p) < r:
 				cd = 1.0
-				g.wound(Tune.BOSS.rush if mode == "rush" else Tune.BOSS.bite, p, title())
+				g.wound(Tune.BOSS.rush if mode == "rush" else Tune.BOSS.bite, q, title(), p)
 				break
 
 func next() -> void:

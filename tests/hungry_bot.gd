@@ -1,7 +1,7 @@
 extends SceneTree
 ## Бот «Прожорливого»: играет заходы целиком, способности берёт наугад, в логове тратит всё.
 ## Печатает строку на каждую минуту и итог захода.
-## godot --headless --path . -s tests/hungry_bot.gd -- <сколько заходов> [номер города, 0 — с начала] [форма] [путь] [den5 — логово 5-й ступени] [late — сразу к Матке] [stay — не уходить из пройденного города]
+## godot --headless --path . -s tests/hungry_bot.gd -- <сколько заходов> [номер города, 0 — с начала] [форма] [путь] [den5 — логово 5-й ступени] [late — сразу к Матке] [stay — не уходить из пройденного города] [classic — прежняя игра с органами]
 
 const Tune := preload("res://scripts/hungry/tune.gd")
 var game
@@ -10,6 +10,7 @@ var jump := 0
 
 func _initialize() -> void:
 	game = (load("res://scenes/hungry.tscn") as PackedScene).instantiate()
+	game.classic = OS.get_cmdline_user_args().has("classic")
 	root.add_child(game)
 	run()
 
@@ -46,7 +47,7 @@ func run() -> void:
 					game.stay()
 				else:
 					game.go_on()
-			while game.running and (game.choosing or game.picks > 0 and game.moving <= 0):
+			while game.running and (game.choosing or game.picks > 0 and game.moving <= 0 and not game.agony.on):
 				if not game.choosing:
 					game.ask()
 				if game.choosing:
@@ -67,7 +68,7 @@ func run() -> void:
 			if steps % 3600 == 0:
 				print("  мин %d: %s, босс %d, ур %d, %s, злость %.1f, здоровье %d/%d (мин %d%%), людей %d, охотников %d, этажей стоит %d%%, самородков %d, жителей %d, целей %d" % [steps / 3600, game.goal_text(), game.boss.hp if game.boss.on else 0, game.level, Tune.NAMES[game.stage], game.wrath.anger, game.hp, game.hp_max(), low * 100, game.foes.size(), game.wrath.hunters.size(), 100 * game.city.left / maxi(1, game.city.full), game.deep.got, game.deep.slain, game.goals.done])
 				low = 1.0
-		print("ЗАХОД %d: 10 уровней за %d с, %s, всего %d:%02d, %s, %s, ур %d, корм %d, событий %d, попаданий %d, босс %d%%, охотников съедено %d, добили %s, шаг ср %.2f макс %.1f мс, куплено %s" % [n + 1, ten, game.form.title(), int(game.clock) / 60, int(game.clock) % 60, game.goal_text(), "ПОБЕДА" if game.won_now else "смерть", game.level, game.food, game.events.done, game.hits, 100 * game.boss.hp / maxf(1, game.boss.top), game.killed, game.hurt_by, float(Time.get_ticks_msec() - t0) / steps, worst / 1000.0, shop()])
+		print("ЗАХОД %d: 10 уровней за %d с, %s, всего %d:%02d, %s, %s, ур %d, корм %d, событий %d, попаданий %d, босс %d%%, охотников съедено %d, добили %s, шаг ср %.2f макс %.1f мс, куплено %s, в теле %s, эволюции %s" % [n + 1, ten, game.form.title(), int(game.clock) / 60, int(game.clock) % 60, game.goal_text(), "ПОБЕДА" if game.won_now else "смерть", game.level, game.food, game.events.done, game.hits, 100 * game.boss.hp / maxf(1, game.boss.top), game.killed, game.hurt_by, float(Time.get_ticks_msec() - t0) / steps, worst / 1000.0, shop(), game.perks, game.arms.evo.keys()])
 	quit()
 
 func shop() -> Array:
@@ -87,7 +88,7 @@ func pick():
 	var bv := 0.0
 	# событие рядом важнее домов
 	var at = game.events.mark()
-	if at != null and at.x > 60 and at.x < game.WW - 60 and absf(at.x - game.pos.x) < 800:
+	if at != null and at.x > 60 and at.x < game.right() - 60 and absf(at.x - game.pos.x) < 800:
 		return {"x": at.x + game.events.cars[0].dir * game.events.cars[0].v * 0.4, "list": [{"y": at.y}]}
 	var big: Dictionary = game.wrath.champ()
 	if not big.is_empty() and absf(big.p.x - game.pos.x) < 900:
@@ -120,6 +121,8 @@ func pick():
 
 ## Вниз: в налёт, по цели или когда больно. Возвращает, занят ли бот глубиной.
 func dive(n: int) -> bool:
+	if game.agony.on:   # не прятаться, а есть
+		return false
 	if game.map.has("calm"):
 		if game.lesson.key() != "gem":
 			return false
@@ -157,7 +160,7 @@ func think(c, n: int) -> void:
 	var p: Vector2 = game.pos
 	var line: float = game.line_at(c.x)
 	# мало здоровья — отсиживается внизу и ест руду, как сделал бы человек
-	if game.hp < game.hp_max() * 0.35 and n % 900 < 420 and not game.air:
+	if not game.agony.on and game.hp < game.hp_max() * 0.35 and n % 900 < 420 and not game.air:
 		game.aim_override = Vector2(p.x + (400 if n % 1800 < 900 else -400), line + 420 + 120 * sin(n * 0.03))
 		game.boost_override = false
 		return

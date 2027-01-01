@@ -63,10 +63,11 @@ func open() -> void:
 		var pics := HFlowContainer.new()
 		pics.add_theme_constant_override("h_separation", 6)
 		for k in fresh:
-			var pic: TextureRect = hud.picture(Tune.organ(k).art, 34)
+			var what: Dictionary = Tune.organ(k) if g.classic else g.arms.look(k)
+			var pic: TextureRect = hud.picture(what.art, 34)
 			pic.custom_minimum_size.x = 44
 			pic.mouse_filter = Control.MOUSE_FILTER_PASS
-			pic.tooltip_text = Tune.organ(k).n
+			pic.tooltip_text = what.n
 			pics.add_child(pic)
 		b.add_child(pics)
 		shown.append(pics)
@@ -79,7 +80,7 @@ func open() -> void:
 	if Tune.CITIES[to].has("gate"):
 		c.add_child(hud.text("Вырасти до %d уровня" % g.gate_level(to, g.level) if Tune.CITIES[to].gate.k == "level" else Tune.CITIES[to].gate.t, 16, GOLD))
 	if g.town != Tune.VILLAGE:
-		c.add_child(note("Червь сбросит шкуру: станет меньше, но уровень и органы останутся. Здоровье +%d." % roundi(minf(g.hp_max() * 0.5, g.hp_max() - g.hp))))
+		c.add_child(note("Червь сбросит шкуру: станет меньше, но уровень и %s останутся. Здоровье +%d." % ["органы" if g.classic else "оружие", roundi(minf(g.hp_max() * 0.5, g.hp_max() - g.hp))]))
 
 	var go: Button = hud.button("Дальше (Enter)", 24, true)
 	go.custom_minimum_size = Vector2(320, 58)

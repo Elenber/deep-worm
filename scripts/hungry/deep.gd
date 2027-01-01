@@ -52,7 +52,7 @@ func reset() -> void:
 			var vx := x + randf_range(-50, 50)
 			lava.append({"p": Vector2(vx, g.line_at(vx) + randf_range(560, 1050)), "r": randf_range(60, 85), "c": randf() * 6.0, "off": randf() * 9.0, "hot": 0.0})
 			x += 1120
-	for i in 8 if calm else Tune.LOOSE:
+	for i in 8 if calm else int(g.num("loose", Tune.LOOSE)):
 		loose(false)
 
 ## Лакуна — настоящая полость в породе, она не затягивается.
@@ -124,7 +124,7 @@ func step(dt: float) -> void:
 	for i in range(gems.size() - 1, -1, -1):
 		var q: Dictionary = gems[i]
 		# рядом с пастью добыча летит сама: иначе вокруг неё можно кружить вечно
-		var pull: float = 4.5 if g.fuse.on("magnet") and q.k in ["ore", "heart"] else 1.0
+		var pull: float = 4.5 if g.fuse.on("magnet") and q.k in ["ore", "heart"] else g.arms.pull()
 		if q.p.distance_to(g.pos) < 130.0 * scale() * pull + g.bite_r():
 			q.p = q.p.move_toward(g.pos, 420.0 * dt * (2.0 if pull > 1.0 else 1.0))
 		if q.p.distance_to(g.pos) < g.bite_r() + 16 * scale():
@@ -158,20 +158,24 @@ func take(q: Dictionary) -> void:
 	match q.k:
 		"ore":
 			g.gain(6.0 * k)
-			g.learn(g.need() * Tune.GEM.ore * k * shine)
+			g.learn(g.need() * g.num("ore", Tune.GEM.ore) * k * shine)
 			if g.up("gem"):
 				g.mend(5.0 * k)
 			gave = "самородок" + ("  ×2" if k > 1 else "")
 		"heart":
-			g.mend(g.hp_max() * Tune.GEM.heart * k)
-			gave = "+%d здоровья" % roundi(g.hp_max() * Tune.GEM.heart * k)
+			g.mend(g.hp_max() * g.num("heart", Tune.GEM.heart) * k)
+			gave = "+%d здоровья" % roundi(g.hp_max() * g.num("heart", Tune.GEM.heart) * k)
 		"core":
 			g.heat = Tune.GEM.core
 			gave = "жар-камень: укус в полтора раза сильнее"
 		"cocoon":
 			g.goals.did("cocoon")
-			g.learn((g.need() - g.xp) / (1.0 + 0.03 * g.den("xp")) + 0.1)
-			gave = "кокон: новый уровень!"
+			if g.classic:
+				g.learn((g.need() - g.xp) / (1.0 + 0.03 * g.den("xp")) + 0.1)
+				gave = "кокон: новый уровень!"
+			else:
+				g.learn(g.need() * g.Kit.NUM.cocoon)
+				gave = "кокон: четверть уровня"
 	g.say(q.p + Vector2(0, -30), gave, tint(q.k), q.k in ["core", "cocoon"])
 	g.burst(q.p, 14, tint(q.k), 260, true)
 	g.rings.append({"p": q.p, "l": 0.8, "r": 70.0 * scale()})
@@ -252,7 +256,7 @@ func crawl(b: Dictionary, dt: float) -> void:
 				if u.has("rest"):
 					b.mode = "rest"
 					b.mt = u.rest
-				g.wound(u.bite, b.p, u.by)
+				g.wound(u.bite, g.segs[i], u.by, b.p)
 				break
 
 func steer(b: Dictionary, to: Vector2, sp: float, dt: float) -> void:
@@ -264,21 +268,27 @@ func bite(p: Vector2, r: float, dmg: float) -> void:
 		if b.t > g.clock or b.p.distance_to(p) > r + Tune.BEASTS[b.k].r * scale():
 			continue
 		b.t = g.clock + 0.12
-		b.hp -= dmg
-		b.hit = 0.1
-		if b.mode == "sleep":
-			b.mode = "hunt"
-		if b.hp <= 0:
-			kill(b)
+		harm(b, dmg)
+
+func harm(b: Dictionary, dmg: float) -> void:
+	if b.hp <= 0:
+		return
+	b.hp -= dmg
+	b.hit = 0.1
+	if b.mode == "sleep":
+		b.mode = "hunt"
+	if b.hp <= 0:
+		kill(b)
 
 func kill(b: Dictionary) -> void:
 	beasts.erase(b)
 	b.cave.left -= 1
 	slain += 1
+	g.agony.ate(2)
 	g.rec.acc.beasts += 1
 	g.goals.did("beasts")
 	g.tally.folk += 1
-	g.learn(g.need() * Tune.BEASTS[b.k].xp)
+	g.learn(g.need() * g.num(b.k, Tune.BEASTS[b.k].xp))
 	g.swallow(b.p, Tune.BEASTS[b.k].food, RED, Tune.FOE_MEAL)
 	g.burst(b.p, 18, RED, 320)
 	g.snd.play("boom")

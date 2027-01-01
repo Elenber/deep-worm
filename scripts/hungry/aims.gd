@@ -40,7 +40,7 @@ func cards() -> Array:
 		out.append({"h": "ЗАДАНИЕ ВЫПОЛНЕНО", "t": q.LIST[q.last].t, "n": "", "sub": "Сейчас будет новое", "k": 1.0, "pic": PICS[q.last], "c": GOLD})
 	var big: Dictionary = g.wrath.champ()
 	if not big.is_empty():
-		out.append({"h": "ВОЖАК", "t": Tune.CHAMPS[big.champ].n, "n": "уйдёт через %d" % ceili(maxf(0, big.leave - g.clock)), "sub": "Награда: +%d ранга органу" % Tune.CHAMP.ranks, "k": maxf(0, big.hp) / big.max, "pic": Tune.CHAMPS[big.champ].art, "c": RED})
+		out.append({"h": "ВОЖАК", "t": Tune.CHAMPS[big.champ].n, "n": "уйдёт через %d" % ceili(maxf(0, big.leave - g.clock)), "sub": champ_gift(), "k": maxf(0, big.hp) / big.max, "pic": Tune.CHAMPS[big.champ].art, "c": RED})
 	var pack: int = g.wrath.hunters.filter(func(h): return h.pack).size()
 	if pack > 0:
 		out.append({"h": "СТАЯ ОХОТНИКОВ", "t": "Съешь всю стаю", "n": "ещё %d" % pack, "sub": "Награда: опыт и +%d здоровья" % Tune.PACK.heal, "k": -1.0, "pic": "hunter", "c": RED})
@@ -48,6 +48,13 @@ func cards() -> Array:
 		var e: Dictionary = g.events.cur
 		out.append({"h": "СОБЫТИЕ", "t": Tune.EVENTS[e.k].n + ": съешь целиком", "n": "%d / %d" % [e.eaten, e.total], "sub": "", "k": float(e.eaten) / maxi(1, e.total), "pic": {"convoy": "truck", "train": "loco", "fair": "tent", "ship": "ship_bow"}[e.k], "c": Color("#ffb347")})
 	return out
+
+## За вожака растёт сразу на два ранга, а в большом городе ещё и эволюция, если есть чему созреть.
+func champ_gift() -> String:
+	if g.classic:
+		return "Награда: +%d ранга органу" % Tune.CHAMP.ranks
+	var ripe: Array = g.arms.ready()
+	return "Награда: %s!" % g.Kit.WEAPONS[ripe[0]].evo.n if not ripe.is_empty() else "Награда: +%d ранга, эволюция зрелому оружию" % Tune.CHAMP.ranks
 
 ## Главная цель: что открывает дорогу дальше.
 func main() -> Dictionary:

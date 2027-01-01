@@ -141,7 +141,7 @@ func win() -> void:
 	g.rec.note("goal", {"k": key, "n": want})
 	key = ""
 	rest = 4.0
-	g.learn(g.need() * Tune.GOAL.xp)
+	g.learn(g.need() * g.num("goal", Tune.GOAL.xp))
 	g.mend(Tune.GOAL.heal)
 	if done % 4 == 0:
 		g.swaps += 1

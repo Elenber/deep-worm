@@ -205,7 +205,7 @@ func crawl(k: Dictionary, dt: float) -> void:
 		k.v.y += 780 * dt
 		k.a = k.v.angle()
 	k.p += k.v * dt
-	k.p.x = clampf(k.p.x, 20, g.WW - 20)
+	k.p.x = clampf(k.p.x, 20, g.right() - 20)
 	k.p.y = minf(k.p.y, g.WH - 30)
 	var gap: float = 15.0 * sqrt(g.size())
 	var lead: Vector2 = k.p

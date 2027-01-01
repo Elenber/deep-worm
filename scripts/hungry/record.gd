@@ -34,7 +34,7 @@ func start(from: int) -> void:
 		return
 	next = 0.0
 	clear()
-	note("start", {"build": Tune.BUILD, "date": stamp, "run": int(g.save.runs), "from": from, "den": g.save.den, "bot": g.aim_override != null})
+	note("start", {"build": Tune.BUILD, "classic": g.classic, "worm": g.worm, "date": stamp, "run": int(g.save.runs), "from": from, "den": g.save.den, "bot": g.aim_override != null})
 	town()
 
 func note(what: String, more := {}) -> void:
@@ -101,7 +101,7 @@ func end(how: String) -> void:
 		return
 	snap()
 	note("end", {"how": how, "by": g.hurt_by if how == "death" else "", "town": g.town, "lvl": g.level, "hits": g.hits, "events": g.events.done, "killed": g.killed,
-		"goals": g.goals.done, "form": g.form.kind, "path": g.form.path, "perks": g.perks, "food": roundi(g.food)})
+		"goals": g.goals.done, "form": g.form.kind, "path": g.form.path, "perks": g.perks, "evo": g.arms.evo.keys(), "agony": g.agony.used, "food": roundi(g.food)})
 	file = null
 
 func folder() -> void:

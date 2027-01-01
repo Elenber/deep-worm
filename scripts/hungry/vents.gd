@@ -16,7 +16,7 @@ func reset() -> void:
 	if not g.map.has("vents"):
 		return
 	var x := 520.0
-	while x < g.WW - 300.0:
+	while x < g.right() - 300.0:
 		# ищем щель между домами
 		var at := x
 		for k in 40:

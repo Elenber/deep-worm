@@ -40,7 +40,7 @@ func step(dt: float) -> void:
 	under = 0.0 if g.air else under + dt
 	g.foes = g.foes.filter(func(f): return not f.has("fly") or absf(f.p.x - g.pos.x) < 2600)
 	if phase == "vein" and gold().is_empty():
-		g.learn(g.need() * Tune.TIDE.gold)
+		g.learn(g.need() * g.num("gold", Tune.TIDE.gold))
 		g.hud.flash("Жила съедена!", GOLD)
 		g.snd.play("unlock")
 		turn()

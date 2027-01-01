@@ -3,6 +3,7 @@ extends CanvasLayer
 
 const Tune := preload("res://scripts/hungry/tune.gd")
 const Art := preload("res://scripts/art.gd")
+const Kit := preload("res://scripts/hungry/kit.gd")
 const BG := Color("#191b32")
 const INK := Color("#f1f0e8")
 const DIM := Color("#a7aecf")
@@ -35,6 +36,9 @@ var pause: Control
 var spent: Label             # время захода: видно только на паузе
 var recap
 var red := 0.0
+var ghost := 0.0             # сколько здоровья было до удара: хвост на полоске
+var ghost_t := 0.0
+var hits := {}               # край экрана: {left, right, up, down} — сколько ещё краснеет
 var msg_t := 0.0
 var aims
 var cards := {}
@@ -274,6 +278,9 @@ func show_choice() -> void:
 		c.queue_free()
 	if not g.choosing:
 		return
+	if not g.classic and not g.city_offer():
+		show_kit()
+		return
 	var fork: bool = g.fork_offer()
 	choice_t = 0.9 if g.form_offer() or fork else 0.45
 	var trip: bool = g.city_offer()
@@ -311,6 +318,53 @@ func show_choice() -> void:
 		choice_row.add_child(b)
 	reroll.visible = g.swaps > 0 and not big
 	reroll.text = "Другие три (R): осталось %d" % g.swaps
+
+## Новый уровень в большом городе: оружие и хлам. На карточке сразу видно, с чем предмет складывается.
+func show_kit() -> void:
+	var arms = g.arms
+	var ripe: bool = g.offer[0].begins_with("evo_")
+	choice_t = 0.9 if ripe else 0.45
+	choice_title.text = "ЭВОЛЮЦИЯ! Вожак съеден" if ripe else "Добыча вожака: вырастет сразу на %d ранга" % Tune.CHAMP.ranks if g.prize > 0 else "Уровень %d · оружие %d из %d · хлам %d из %d" % [g.pick_level(), arms.weapons().size(), Kit.SLOTS, arms.junk().size(), Kit.SLOTS]
+	for i in g.offer.size():
+		var k: String = g.offer[i].trim_prefix("evo_")
+		var gun := Kit.WEAPONS.has(k)
+		var u: Dictionary = Kit.WEAPONS[k].evo if ripe else Kit.item(k)
+		var lvl: int = g.up(k)
+		var b := button("", 16)
+		b.custom_minimum_size = Vector2(300, 340)
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_stylebox_override("normal", style(Color("#4a3a5e") if ripe else Color("#2d3258") if lvl == 0 else PANEL, Color("#ffd58a") if ripe or lvl == 0 else EDGE))
+		b.pressed.connect(func(): if choice_t <= 0: g.take(i))
+		var v := column(b)
+		v.add_child(text("эволюция" if ripe else "оружие" if gun else "хлам", 13, Color("#ffb347") if gun else Color("#a8e6f0")))
+		v.add_child(picture(u.seg if ripe else u.art, 104 if ripe else 78))
+		v.add_child(text(u.n, 24, INK))
+		v.add_child(plain(u.d if ripe or lvl == 0 or not gun else capital(u.r[lvl - 1]) + ".", 17))
+		if not ripe:
+			v.add_child(text("новое оружие" if lvl == 0 and gun else "новый хлам" if lvl == 0 else "●".repeat(lvl) + "○".repeat(Kit.top(k) - lvl), 16, Color("#ffd58a") if lvl == 0 else ACC))
+			v.add_child(recipe(k))
+		v.add_child(text(str(i + 1), 15, DIM))
+		choice_row.add_child(b)
+	reroll.visible = g.swaps > 0 and not ripe
+	reroll.text = "Другие три (R): осталось %d" % g.swaps
+
+func capital(t: String) -> String:
+	return t[0].to_upper() + t.substr(1)
+
+## Строка рецепта: пара и что из неё выйдет. Золотая, если пара уже есть.
+func recipe(k: String) -> Label:
+	var gun := Kit.WEAPONS.has(k)
+	var mate: String = Kit.WEAPONS[k].key if gun else Kit.pair(k)
+	if mate == "":
+		return text("", 13, DIM)
+	var w: String = k if gun else mate
+	var own: bool = g.up(mate) > 0
+	var t := "+ %s%s = %s" % [Kit.item(mate).n, " (есть)" if own else "", Kit.WEAPONS[w].evo.n]
+	if not g.arms.unlocked(mate):
+		t = "+ %s (закрыто: %s)" % [Kit.item(mate).n, Kit.item(mate).lock]
+	var l := text(t, 14, Color("#ffd58a") if own else DIM)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return l
 
 ## Картинки двух органов рядом: из чего сложен гибрид.
 func pair(of: Array) -> HBoxContainer:
@@ -431,8 +485,23 @@ func flash(t: String, col := ACC) -> void:
 func pulse() -> void:
 	red = 1.0
 
+## Удар: part — какую долю здоровья снял, from — с какой стороны от середины экрана пришёл.
+func struck(part: float, from: Vector2) -> void:
+	var side := ("left" if from.x < 0 else "right") if absf(from.x) > absf(from.y) * 1.2 else "up" if from.y < 0 else "down"
+	hits[side] = clampf(0.45 + part * 5.0, hits.get(side, 0.0), 1.0)
+	ghost_t = 0.45
+
 func tick(dt: float) -> void:
 	red = move_toward(red, 0.0, dt * 2.5)
+	for k in hits.keys():
+		hits[k] -= dt * 1.6
+		if hits[k] <= 0:
+			hits.erase(k)
+	ghost_t -= dt
+	if ghost < g.hp:
+		ghost = g.hp
+	elif ghost_t <= 0:
+		ghost = move_toward(ghost, g.hp, dt * g.hp_max() * 0.6)
 	msg_t -= dt
 	choice_t -= dt
 	recap.wait -= dt
@@ -451,6 +520,10 @@ func tick(dt: float) -> void:
 			tip.text = "Разгонись под землёй и вылети под домом: держи левую кнопку мыши"
 		elif g.clock < 16:
 			tip.text = "В воздухе отпусти кнопку и нажми снова: рывок к курсору. Наелся — рывок вернулся"
+		elif not g.classic and g.clock < 26:
+			tip.text = "Ешь людей и дома: жёлтая полоса даёт уровень, а с ним оружие или хлам"
+		elif not g.classic and g.clock < 36:
+			tip.text = "Внизу тоже есть еда: самородки, корни жизни и лакуны с личинками"
 	elif g.town > 0 and g.town_time < 12:
 		tip.text = g.map.rule
 	bar.queue_redraw()
@@ -462,14 +535,21 @@ func draw_bar() -> void:
 	var wd := minf(560, W * 0.45)
 	var x := (W - wd) / 2
 	var k: float = clampf(g.hp / g.hp_max(), 0, 1)
-	var low := k < 0.3
+	var low := k < Kit.LOW
 	var col := RED if low and int(g.now * 5) % 2 == 0 else ACC
 	bar.draw_rect(Rect2(x - 4, 14, wd + 8, 30), BG)
 	bar.draw_rect(Rect2(x, 18, wd, 22), EDGE)
-	bar.draw_rect(Rect2(x, 18, wd * k, 22), col.lerp(RED, red))
+	if not g.classic and ghost > g.hp:
+		bar.draw_rect(Rect2(x, 18, wd * clampf(ghost / g.hp_max(), 0, 1), 22), INK)
+	bar.draw_rect(Rect2(x, 18, wd * k, 22), col.lerp(RED, red if g.classic else red * 0.5))
 	put("%d / %d" % [ceili(maxf(0, g.hp)), roundi(g.hp_max())], x, 36, wd, 18, INK)
 	if low:
-		edges(0.3 + 0.1 * sin(g.now * 6))
+		if g.classic:
+			edges(0.3 + 0.1 * sin(g.now * 6))
+		else:
+			frame((0.6 if g.agony.on else 0.36) + 0.1 * sin(g.now * (12 if g.agony.on else 6)))
+	for side in hits:
+		rim(side, 0.75 * hits[side], 170.0)
 	# опыт до следующего уровня
 	var n: int = g.stage
 	bar.draw_rect(Rect2(x - 4, 48, wd + 8, 14), BG)
@@ -520,6 +600,25 @@ func edges(a: float) -> void:
 	for q in [[Vector2(0, 0), Vector2(0, H), Vector2(110, H), Vector2(110, 0)], [Vector2(W, 0), Vector2(W, H), Vector2(W - 110, H), Vector2(W - 110, 0)]]:
 		bar.draw_polygon(PackedVector2Array(q), PackedColorArray([on, on, no, no]))
 
+## Один край экрана, густой у кромки.
+func rim(side: String, a: float, deep: float) -> void:
+	var W: float = bar.size.x
+	var H: float = bar.size.y
+	var on := Color(RED, a)
+	var no := Color(RED, 0)
+	var q: Array = {
+		"left": [Vector2(0, 0), Vector2(0, H), Vector2(deep, H), Vector2(deep, 0)],
+		"right": [Vector2(W, 0), Vector2(W, H), Vector2(W - deep, H), Vector2(W - deep, 0)],
+		"up": [Vector2(0, 0), Vector2(W, 0), Vector2(W, deep), Vector2(0, deep)],
+		"down": [Vector2(0, H), Vector2(W, H), Vector2(W, H - deep), Vector2(0, H - deep)],
+	}[side]
+	bar.draw_polygon(PackedVector2Array(q), PackedColorArray([on, on, no, no]))
+
+## При смерти: красная рамка со всех сторон.
+func frame(a: float) -> void:
+	for side in ["left", "right", "up", "down"]:
+		rim(side, a, 95.0)
+
 ## Событие за краем экрана: стрелка в его сторону. near — отметить цель и когда она на экране.
 func arrow(at: Vector2, col := Color("#ffd58a"), near := false) -> void:
 	var p: Vector2 = (at - g.cam.position) * g.cam.zoom.x + bar.size / 2
@@ -556,6 +655,9 @@ func draw_anger() -> void:
 ## Места под органы слева: ранг цифрой, у выбравшего развилку золотая рамка и её картинка.
 ## У гибрида в месте два органа, у закрытого места — уровень, на котором оно откроется.
 func draw_perks() -> void:
+	if not g.classic:
+		draw_kit()
+		return
 	var own: Array = g.fuse.cells()
 	var open: int = maxi(own.size(), Tune.slots(g.level))
 	for i in maxi(own.size(), Tune.SLOT_AT.size()):
@@ -589,6 +691,32 @@ func draw_perks() -> void:
 		if g.up(k) > 1:
 			put(str(g.up(k)), at.x, at.y + 28, sz.x, 12, ACC, HORIZONTAL_ALIGNMENT_RIGHT)
 
+## Слева два столбика по шесть мест: оружие и хлам. Золотая рамка — эволюция, мигает — созрело и ждёт вожака.
+func draw_kit() -> void:
+	var ripe: Array = g.arms.ready()
+	for col in 2:
+		var own: Array = g.arms.weapons() if col == 0 else g.arms.junk()
+		for i in Kit.SLOTS:
+			var at := Vector2(22 + col * 46, 58 + i * 36)
+			var sz := Vector2(42, 32)
+			bar.draw_rect(Rect2(at, sz), Color(BG, 0.7 if i < own.size() else 0.35))
+			if i >= own.size():
+				bar.draw_rect(Rect2(at, sz), Color(EDGE, 0.5), false, 1.0)
+				continue
+			var k: String = own[i]
+			var gold: bool = g.arms.evolved(k)
+			var edge := Color("#ffd58a") if gold else Color(EDGE, 0.9)
+			if ripe.has(k):
+				edge = Color("#ffd58a", 0.5 + 0.5 * sin(g.now * 6))
+			bar.draw_rect(Rect2(at, sz), edge, false, 2.0)
+			var t := Art.tex(g.arms.look(k).art)
+			if t:
+				var s: Vector2 = t.get_size() * minf(30.0 / t.get_width(), 25.0 / t.get_height())
+				bar.draw_texture_rect(t, Rect2(at + Vector2(21, 14) - s / 2, s), false)
+			if not gold:
+				for n in Kit.top(k):
+					bar.draw_rect(Rect2(at + Vector2(4 + n * 7, 27), Vector2(5, 3)), ACC if n < g.up(k) else EDGE)
+
 ## Карта города одной полоской: что осталось, где червь, где событие.
 func draw_map(W: float) -> void:
 	var wd := minf(620, W * 0.5)
@@ -606,7 +734,7 @@ func draw_map(W: float) -> void:
 		bar.draw_circle(Vector2(x + g.boss.p.x * k, y), 8, RED)
 	bar.draw_line(Vector2(x, y + 1), Vector2(x + wd, y + 1), EDGE, 2)
 	for c in g.events.cars:
-		bar.draw_rect(Rect2(x + clampf(c.p.x, 0, g.WW) * k - 2, y - 5, 4, 5), Color("#ffd58a"))
+		bar.draw_rect(Rect2(x + clampf(c.p.x, 0, g.right()) * k - 2, y - 5, 4, 5), Color("#ffd58a"))
 	for h in g.wrath.hunters:
 		bar.draw_circle(Vector2(x + h.p.x * k, y), 4, RED)
 	bar.draw_circle(Vector2(x + g.pos.x * k, y), 6, BG)
