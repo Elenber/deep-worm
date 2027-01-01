@@ -82,7 +82,7 @@ func eat(c: Dictionary) -> void:
 	cars.erase(c)
 	cur.eaten += 1
 	var at: Vector2 = c.p + Vector2(0, -14)
-	g.swallow(at, Tune.CARS[c.k].food, RED)
+	g.swallow(at, Tune.CARS[c.k].food, RED, Tune.FOE_MEAL)
 	g.say(at + Vector2(0, -20), "+%d" % roundi(Tune.CARS[c.k].food * g.combo_k() * g.tasty()), Color("#a6ed91"))
 	g.snd.play("boom")
 	if c.k == "tanker":

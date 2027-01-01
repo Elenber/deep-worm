@@ -731,6 +731,7 @@ func ask_city() -> void:
 
 func travel(to: int) -> void:
 	var small := town == Tune.VILLAGE
+	wrath.leave()
 	town = to
 	if clock > 0 and not small:
 		mass *= Tune.MOLT
@@ -966,7 +967,10 @@ func move(dt: float) -> void:
 			leaps += 1
 			meals = 0
 			ang = want
-			vel = Vector2.from_angle(want) * maxf(run * 1.75, sp)
+			var tired := maxf(Tune.WEAK.low, 1.0 - Tune.WEAK.step * maxi(0, leaps - Tune.WEAK.from))
+			vel = Vector2.from_angle(want) * (maxf(run * 1.75, sp) if tired >= 1.0 else run * 1.75 * tired)
+			if leaps == Tune.WEAK.from + 1:
+				say(pos + Vector2(0, -50 * s), "устал: нырни", Color("#ffd58a"), true)
 			rings.append({"p": pos, "l": 1.0, "r": 70.0 * s})
 			burst(pos, 10, Color("#a6ed91"), 260)
 			snd.play("dash")
@@ -1129,13 +1133,14 @@ func grown() -> void:
 	hud.flash(Tune.NAMES[stage] + "!")
 
 ## Проглотил целое: корм с надбавкой за серию, рывок возвращается.
-func swallow(p: Vector2, n: float, col: Color) -> void:
+## meal — за сколько съеденного это идёт в счёт рывка.
+func swallow(p: Vector2, n: float, col: Color, meal := 1) -> void:
 	if air:
 		combo += 1
 		best_combo = maxi(best_combo, combo)
 		tally.combo = maxi(tally.combo, combo)
-		meals += 1
-		if meals >= meals_need() or n >= 3.0 and col == Color("#ed629f"):
+		meals += meal
+		if meals >= meals_need():
 			meals = 0
 			dashes = mini(dash_max(), dashes + 1)
 	gain(n * combo_k() * tasty())
@@ -1221,9 +1226,9 @@ func hurt(f: Dictionary, d: float) -> void:
 		elif f.has("fly"):
 			learn(need() * Tune.TIDE.bee)
 		tally.folk += 1
-		swallow(f.p, Tune.FOES[f.k].food * (2 if up("hunt") else 1), Color("#ed629f"))
-		if up("hunt"):
-			dashes = dash_max()
+		# мимолётный рой возвращает рывок сразу, остальные — в общий счёт
+		var meal := 1 if f.k == "mob" else meals_need() if f.has("fly") else Tune.FOE_MEAL * (2 if up("hunt") else 1)
+		swallow(f.p, Tune.FOES[f.k].food * (2 if up("hunt") else 1), Color("#ed629f"), meal)
 		if f.k != "mob":
 			say(f.p + Vector2(0, -20), "+%d" % roundi(Tune.FOES[f.k].food * (2 if up("hunt") else 1) * combo_k() * tasty()), Color("#a6ed91"))
 		if f.k in ["tank", "bunker"]:
@@ -1242,7 +1247,11 @@ func step_foes(dt: float) -> void:
 			var to := Vector2(pos.x - f.side * 260, minf(line_at(pos.x) - 200, pos.y - 90))
 			if f.has("champ"):
 				to.y = line_at(pos.x) - 140
-			f.p = f.p.move_toward(to, 120 * dt) + Vector2(0, sin(now * 3 + f.p.x * 0.01) * 14 * dt)
+			var quick := 120.0
+			if f.has("sky") and wrath.high > 0:   # перехватчик: держится рядом с летящим червём
+				to = pos + vel * 0.35 + f.sky
+				quick = Tune.SKY.speed
+			f.p = f.p.move_toward(to, quick * dt) + Vector2(0, sin(now * 3 + f.p.x * 0.01) * 14 * dt)
 		else:
 			if f.k == "tank" and absf(d) > 260:
 				f.p.x += f.side * 62 * dt
@@ -1257,9 +1266,13 @@ func step_foes(dt: float) -> void:
 				continue
 			f.cd = Tune.FOES[f.k].rate * randf_range(0.8, 1.2)
 			var from: Vector2 = f.p + Vector2(f.side * 16, -16 if f.k != "drone" else 4) if f.k != "mob" else f.p + Vector2(0, -14)
+			var fast := 330.0
+			if f.has("sky"):   # бьёт с упреждением
+				fast = Tune.SKY.shot
+				aim += vel * minf(0.8, from.distance_to(aim) / fast)
 			for i in 5 if f.has("champ") else 1:   # вожак бьёт веером
 				var fan: float = (i - 2) * 0.24 if f.has("champ") else 0.0
-				shots.append({"p": from, "v": (aim - from).normalized().rotated(fan + randf_range(-0.07, 0.07)) * 330, "l": 2.4, "d": Tune.FOES[f.k].bite * f.get("bite", 1.0), "by": Tune.FOES[f.k].by, "mine": false})
+				shots.append({"p": from, "v": (aim - from).normalized().rotated(fan + randf_range(-0.07, 0.07)) * fast, "l": 2.4, "d": Tune.FOES[f.k].bite * f.get("bite", 1.0), "by": Tune.FOES[f.k].by, "mine": false})
 			snd.play("gun", from.distance_to(pos) + 250, 0.7)
 
 ## Ближайшая часть червя над землёй, по которой можно стрелять.

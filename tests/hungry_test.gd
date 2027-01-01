@@ -457,15 +457,29 @@ func run() -> void:
 	steps(1)
 	check(game.passed, "порт пускает дальше через десять уровней")
 	game.travel(2)
-	game.town_time = 1499.0; game.picks = 0; steps(1)
-	check(not game.passed and game.gate_have() == 1499, "кристальный квартал ждёт 25 минут")
-	game.town_time = 1500.5; steps(1)
+	game.town_time = 599.0; game.picks = 0; steps(1)
+	check(not game.passed and game.gate_have() == 599, "кристальный квартал ждёт 10 минут")
+	game.town_time = 600.5; steps(1)
 	check(game.passed, "продержался — пройден")
 	game.finish()
 	game.hunt()
 	check(game.city_offer() and game.offer.size() == 4 and not game.running and game.hud.choice.visible, "в логове выбор из открытых городов")
 	game.take(1)
 	check(game.town == 1 and game.running and game.picks == Tune.HEAD_START[1], "начал с порта, часть уровней дана")
+	game.town_time = 230.0
+	check(game.wrath.late() == 0.0, "первые минуты порт злится как раньше")
+	game.town_time = 480.0
+	check(game.wrath.late() >= 3.0, "с пятой минуты порт звереет")
+	game.wrath.anger = 16.0
+	var firm: float = game.wrath.wall()
+	game.wrath.anger = 16.0 - game.wrath.late(); game.town_time = 0.0
+	check(is_equal_approx(firm, game.wrath.wall()), "дома порта от этого не крепче")
+	game.wrath.anger = 16.0; game.town_time = 480.0
+	var left_late: float = game.wrath.late()
+	game.travel(2)
+	check(is_equal_approx(game.wrath.anger, Tune.ANGER_START[2] + (16.0 - left_late) * Tune.ANGER_KEEP), "лишняя злость порта осталась в порту")
+	game.travel(1)
+	game.town_time = 0.0
 
 	# город отстраивается
 	fresh()
@@ -561,6 +575,38 @@ func run() -> void:
 	game.air = true; game.dashes = 0
 	game.hurt(bee, 999.0)
 	check(game.dashes == 1, "дрон роя вернул рывок")
+	# обычная машина рывок не дарит, а идёт в счёт
+	var at_was: Vector2 = game.pos
+	var anger_was: float = game.wrath.anger
+	var aim_was = game.aim_override
+	var boost_was = game.boost_override
+	game.stage = 3; game.leaps = 6; game.dashes = 0; game.meals = 0
+	game.add_foe("drone", game.pos.x, 0.0)
+	game.hurt(game.foes[-1], 999.0)
+	check(game.dashes == 0 and game.meals == Tune.FOE_MEAL, "сбитый дрон только приближает рывок")
+	# в долгом полёте рывок слабеет
+	game.boss.on = false
+	game.aim_override = Vector2(game.pos.x + 900, game.line_at(game.pos.x) - 900)
+	var dash := func(done: int) -> float:
+		game.pos.y = game.line_at(game.pos.x) - 300; game.vel = Vector2(50, 0)
+		game.air = true; game.leaps = done; game.dashes = 1; game.was_boost = false; game.boost_override = true
+		game.move(0.001)
+		return game.vel.length()
+	check(dash.call(Tune.WEAK.from + 6) < dash.call(1) * 0.7, "двенадцатый рывок подряд слабее")
+	# высоко в небе находят дроны, внизу — нет
+	game.foes = []; game.boost_override = false
+	game.wrath.anger = 10.0; game.wrath.high = 0.0
+	game.pos.y = game.line_at(game.pos.x) - Tune.SKY.from + 100
+	for i in 300: game.wrath.watch_sky(1.0 / 60.0)
+	check(game.foes.is_empty(), "на обычной высоте перехватчиков нет")
+	game.pos.y = game.line_at(game.pos.x) - Tune.SKY.from - 200; game.vel = Vector2(600, 0)
+	for i in 240: game.wrath.watch_sky(1.0 / 60.0)
+	check(game.foes.size() == 3 and game.foes.all(func(f): return f.has("sky")), "засиделся в небе — поднялись дроны")
+	var was_far: float = game.foes[0].p.distance_to(game.pos)
+	game.step_foes(0.5)
+	check(game.foes[0].p.distance_to(game.pos) < was_far, "и догоняют")
+	game.foes = []; game.shots = []; game.wrath.high = 0.0; game.leaps = 0; game.meals = 0; game.stage = 0; game.vel = Vector2.ZERO
+	game.pos = at_was; game.wrath.anger = anger_was; game.aim_override = aim_was; game.boost_override = boost_was; game.place_body()
 	game.air = false
 	game.tide.turn(); game.tide.turn()
 	check(game.tide.phase == "quake" and game.tide.soft() < 1.0, "в толчок дома держатся хуже")

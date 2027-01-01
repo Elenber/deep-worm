@@ -17,6 +17,8 @@ var wave := 0
 var pack_cd := 0.0       # до следующей стаи
 var champ_cd := 0.0      # до следующего вожака
 var champ_was := ""
+var high := 0.0          # сколько секунд червь висит высоко в небе
+var sky_cd := 0.0
 var hunters: Array = []  # {p, v, a, hp, max, segs, cd, rest, t, hit, air}
 
 func _init(game) -> void:
@@ -33,6 +35,7 @@ func reset(from := 0.0, was := 0.0) -> void:
 	pack_cd = Tune.CHASE.pack if chase else Tune.PACK.first
 	champ_cd = Tune.CHASE.champ if chase else Tune.CHAMP.first
 	champ_was = ""
+	high = 0.0
 	hunters = []
 
 ## Во сколько раз больнее и живучее люди при нынешней злости.
@@ -41,7 +44,7 @@ func hard() -> float:
 
 ## Во сколько раз крепче дома.
 func wall() -> float:
-	var a := anger - soft
+	var a := anger - soft - local()
 	return 1.0 + minf(a, 5.0 + a * 0.35) * Tune.ANGER_WALL * g.map.get("wall", 1.0)
 
 func tough() -> float:
@@ -51,6 +54,13 @@ func tough() -> float:
 func late() -> float:
 	var q: Array = g.map.get("late", [Tune.ANGER_LATE, Tune.ANGER_LATE_TIME])
 	return maxf(0.0, g.town_time - q[0]) / q[1]
+
+## Прибавка за осаду, которая живёт только в этом городе: дома от неё не крепче, и дальше она не ползёт.
+func local() -> float:
+	return late() if g.map.get("late_stays", false) else 0.0
+
+func leave() -> void:
+	anger -= local()
 
 ## Насколько подросли стаи и вожаки: 0 — как в начале, 1 — в полную силу.
 func grown() -> float:
@@ -83,6 +93,7 @@ func step(dt: float) -> void:
 		if champ_cd <= 0:
 			champ_cd = Tune.CHAMP.every
 			call_champ()
+	watch_sky(dt)
 	wave_cd -= dt
 	if wave_cd <= 0:
 		wave_cd = maxf(4.5, 10.0 - anger * 0.5) * (1.6 if g.boss.on else 1.0)
@@ -90,6 +101,32 @@ func step(dt: float) -> void:
 		send()
 	for i in range(hunters.size() - 1, -1, -1):
 		crawl(hunters[i], dt)
+
+## Высоко в небе с земли не достать, поэтому за засидевшимся там червём поднимаются дроны.
+func watch_sky(dt: float) -> void:
+	if not g.air or g.line_at(g.pos.x) - g.pos.y < Tune.SKY.from:
+		high = maxf(0.0, high - dt * 2.0)
+		return
+	var was := high
+	high = minf(high + dt, Tune.SKY.wait + 1.5)
+	if high < Tune.SKY.wait:
+		return
+	if was < Tune.SKY.wait:
+		sky_cd = 0.0
+		g.hud.flash("Высоко! За тобой поднялись дроны", RED)
+		g.rec.note("sky", {"up": roundi(g.line_at(g.pos.x) - g.pos.y)})
+	sky_cd -= dt
+	if sky_cd > 0:
+		return
+	sky_cd = Tune.SKY.every
+	var far: float = 640.0 / g.cam.zoom.x + 80.0
+	var ahead: float = g.vel.angle()
+	var have: int = g.foes.filter(func(f): return f.has("sky")).size()
+	for i in mini(1 + int(anger * Tune.SKY.n), Tune.SKY.most - have):
+		var p: Vector2 = g.pos + Vector2.from_angle(ahead + randf_range(-0.7, 0.7)) * far
+		g.add_foe("drone", clampf(p.x, 40, g.right() - 40), minf(p.y, g.line_at(p.x) - 200))
+		g.foes[-1].sky = Vector2.from_angle(randf() * TAU) * randf_range(200, 320)
+		g.foes[-1].cd = randf_range(0.8, 1.6)
 
 func count(k: String) -> int:
 	return g.foes.filter(func(f): return f.k == k).size()
@@ -263,7 +300,7 @@ func bite(p: Vector2, r: float, dmg: float) -> void:
 		if h.hp <= 0:
 			hunters.erase(h)
 			g.killed += 1
-			g.swallow(h.p, Tune.HUNTER.food, RED)
+			g.swallow(h.p, Tune.HUNTER.food, RED, Tune.FOE_MEAL)
 			g.say(h.p + Vector2(0, -24), "червяк съеден", Color("#a6ed91"))
 			g.burst(h.p, 16, RED, 320)
 			g.snd.play("boom")

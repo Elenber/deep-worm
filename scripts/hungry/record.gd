@@ -19,7 +19,7 @@ func on() -> bool:
 	return file != null
 
 func clear() -> void:
-	acc = {"floors": [0, 0, 0, 0, 0, 0], "hurt": {}, "air": 0.0, "grind": 0.0, "dash": 0, "gems": 0, "beasts": 0, "deep": 0.0, "food": g.food, "fps": 999.0}
+	acc = {"floors": [0, 0, 0, 0, 0, 0], "hurt": {}, "air": 0.0, "grind": 0.0, "up": 0.0, "dash": 0, "gems": 0, "beasts": 0, "deep": 0.0, "food": g.food, "fps": 999.0}
 
 func start(from: int) -> void:
 	file = null
@@ -61,6 +61,7 @@ func step(dt: float) -> void:
 		return
 	if g.air:
 		acc.air += dt
+		acc.up = maxf(acc.up, g.line_at(g.pos.x) - g.pos.y)
 	elif g.deep.depth() > 200:
 		acc.deep += dt
 	next -= dt
@@ -77,7 +78,7 @@ func snap() -> void:
 		return
 	note("tick", {"town": g.town, "tt": snappedf(g.town_time, 0.1), "share": snappedf(g.city.share(), 0.001), "goal": g.map.get("win", 99.0), "need": roundi(g.need()), "hp": roundi(g.hp), "max": roundi(g.hp_max()),
 		"lvl": g.level, "mass": roundi(g.mass), "stage": g.stage, "anger": snappedf(g.wrath.anger, 0.01), "x": roundi(g.pos.x), "food": snappedf(g.food - acc.food, 0.1),
-		"floors": acc.floors, "left": left(), "hurt": acc.hurt, "air": snappedf(acc.air, 0.1), "grind": snappedf(acc.grind, 0.1), "dash": acc.dash, "gems": acc.gems, "beasts": acc.beasts, "deep": snappedf(acc.deep, 0.1), "tide": g.tide.phase,
+		"floors": acc.floors, "left": left(), "hurt": acc.hurt, "air": snappedf(acc.air, 0.1), "grind": snappedf(acc.grind, 0.1), "up": roundi(acc.up), "dash": acc.dash, "gems": acc.gems, "beasts": acc.beasts, "deep": snappedf(acc.deep, 0.1), "tide": g.tide.phase,
 		"foes": g.foes.size(), "hunters": g.wrath.hunters.size(), "event": g.events.cur.get("k", ""), "boss": roundi(g.boss.hp) if g.boss.on else 0, "fps": roundi(acc.fps)})
 	clear()
 

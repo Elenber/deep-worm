@@ -279,7 +279,7 @@ func kill(b: Dictionary) -> void:
 	g.goals.did("beasts")
 	g.tally.folk += 1
 	g.learn(g.need() * Tune.BEASTS[b.k].xp)
-	g.swallow(b.p, Tune.BEASTS[b.k].food, RED)
+	g.swallow(b.p, Tune.BEASTS[b.k].food, RED, Tune.FOE_MEAL)
 	g.burst(b.p, 18, RED, 320)
 	g.snd.play("boom")
 	if b.cave.left == 0:
