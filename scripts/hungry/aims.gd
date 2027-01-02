@@ -66,6 +66,8 @@ func main() -> Dictionary:
 		c.k = float(g.lesson.at) / g.Lesson.STEPS.size()
 		c.pic = "head_maw"
 		return c
+	if not g.classic:
+		return foe_card(c)
 	if g.map.has("capital"):
 		c.pic = "king"
 		var left: int = g.city.gens()
@@ -97,6 +99,19 @@ func main() -> Dictionary:
 		_:
 			c.merge({"t": g.map.gate.t, "n": mmss(have), "sub": "Осталось " + mmss(need - have), "k": float(have) / need, "pic": "seg_shield"}, true)
 	return c
+
+## Новая игра: цель города всегда одна — его босс.
+func foe_card(c: Dictionary) -> Dictionary:
+	var b = g.boss
+	c.t = "Убей " + b.whom()
+	if g.lands.parade():
+		c.n = "%d%s" % [g.lands.round + 1, " / 10" if g.lands.on("arena") else ""]
+	c.pic = g.Kit.FACES[b.kind]
+	if b.on:
+		var s: String = b.state()
+		return c.merged({"sub": s[0].to_upper() + s.substr(1), "k": 1.0 - b.hp / b.top, "c": RED}, true)
+	var wait := maxf(0, g.boss_at() - g.town_time)
+	return c.merged({"sub": "Выйдет через " + mmss(wait) + ". Расти!", "k": 1.0 - wait / maxf(1.0, g.boss_at())}, true)
 
 static func mmss(t: float) -> String:
 	return "%d:%02d" % [int(t) / 60, int(t) % 60]

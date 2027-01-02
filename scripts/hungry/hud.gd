@@ -24,14 +24,14 @@ var result: Label
 var purse: Label
 var how: Label
 var den_box: HBoxContainer
-var worm_box: HBoxContainer      # выбор червяка
-var town_box: HBoxContainer      # выбор города
-var steps: Array = []            # подписи «1. Кем» и «2. Куда»
+var old_den: Control             # логово прежней игры
+var nest                         # и новой
 var choice: Control
 var choice_row: HBoxContainer
 var choice_title: Label
 var skip: Button
 var reroll: Button
+var melt: Button
 var choice_t := 0.0
 var go: Button
 var menu
@@ -75,6 +75,11 @@ func setup(game) -> void:
 	root.add_child(den)
 	var mid: Control = full(CenterContainer.new())
 	den.add_child(mid)
+	old_den = mid
+	if not g.classic:
+		nest = preload("res://scripts/hungry/nest.gd").new()
+		den.add_child(nest)
+		nest.setup(g, self)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 6)
 	mid.add_child(col)
@@ -90,29 +95,14 @@ func setup(game) -> void:
 	den_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	den_box.add_theme_constant_override("separation", 10)
 	col.add_child(den_box)
-	for k in Tune.DEN:
+	for k in Tune.DEN if g.classic else {}:
 		den_box.add_child(card(k))
-	steps = [text("", 18, INK), text("", 18, INK)]
-	col.add_child(steps[0])
-	worm_box = HBoxContainer.new()
-	worm_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	worm_box.add_theme_constant_override("separation", 10)
-	col.add_child(worm_box)
-	col.add_child(steps[1])
-	town_box = HBoxContainer.new()
-	town_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	town_box.add_theme_constant_override("separation", 8)
-	col.add_child(town_box)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 12)
 	col.add_child(row)
 	go = button("На охоту", 26, true)
 	go.custom_minimum_size = Vector2(300, 60)
-	# дышит, чтобы было видно: дальше жать сюда
-	var beat := go.create_tween().set_loops()
-	beat.tween_property(go, "self_modulate", Color(1.22, 1.22, 1.22), 0.55).set_trans(Tween.TRANS_SINE)
-	beat.tween_property(go, "self_modulate", Color.WHITE, 0.55).set_trans(Tween.TRANS_SINE)
 	go.pressed.connect(func(): g.hunt())
 	row.add_child(go)
 	var home := button("Меню", 17)
@@ -137,6 +127,10 @@ func setup(game) -> void:
 	reroll.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	reroll.pressed.connect(func(): if choice_t <= 0: g.swap())
 	cc.add_child(reroll)
+	melt = button("Сдать уровень за руду (F)", 16)
+	melt.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	melt.pressed.connect(func(): if choice_t <= 0: g.melt())
+	cc.add_child(melt)
 	choice.visible = false
 
 	recap = preload("res://scripts/hungry/recap.gd").new()
@@ -251,7 +245,7 @@ func paint(b: Button, main: bool) -> void:
 func card(k: String) -> Button:
 	var u: Dictionary = Tune.DEN[k]
 	var b := button("", 14)
-	b.custom_minimum_size = Vector2(176, 128 if g.classic else 112)
+	b.custom_minimum_size = Vector2(176, 128)
 	b.pressed.connect(func():
 		if g.buy(k):
 			refresh())
@@ -291,10 +285,14 @@ func plain(t: String, sz: int) -> Label:
 ## Новый уровень: три карточки, клавиши 1–3. Полсекунды не нажимаются, чтобы рывок не выбрал за игрока.
 func show_choice() -> void:
 	choice.visible = g.choosing
+	melt.visible = g.can_melt()
 	for c in choice_row.get_children():
 		choice_row.remove_child(c)
 		c.queue_free()
 	if not g.choosing:
+		return
+	if g.maw_offer():
+		show_maw()
 		return
 	if not g.classic and not g.city_offer():
 		show_kit()
@@ -335,7 +333,7 @@ func show_choice() -> void:
 		v.add_child(text(str(i + 1), 15, DIM))
 		choice_row.add_child(b)
 	reroll.visible = g.swaps > 0 and not big
-	reroll.text = "Другие три (R): осталось %d" % g.swaps
+	reroll.text = "Другие карточки (R): осталось %d" % g.swaps
 
 ## Новый уровень в большом городе: оружие и хлам. На карточке сразу видно, с чем предмет складывается.
 func show_kit() -> void:
@@ -349,7 +347,7 @@ func show_kit() -> void:
 		var u: Dictionary = Kit.WEAPONS[k].evo if ripe else Kit.item(k)
 		var lvl: int = g.up(k)
 		var b := button("", 16)
-		b.custom_minimum_size = Vector2(300, 340)
+		b.custom_minimum_size = Vector2(300 if g.offer.size() < 4 else 286, 340)
 		b.focus_mode = Control.FOCUS_NONE
 		b.add_theme_stylebox_override("normal", style(Color("#4a3a5e") if ripe else Color("#2d3258") if lvl == 0 else PANEL, Color("#ffd58a") if ripe or lvl == 0 else EDGE))
 		b.pressed.connect(func(): if choice_t <= 0: g.take(i))
@@ -375,7 +373,28 @@ func show_kit() -> void:
 		else:
 			choice_row.add_child(b)
 	reroll.visible = g.swaps > 0 and not ripe
-	reroll.text = "Другие три (R): осталось %d" % g.swaps
+	reroll.text = "Другие карточки (R): осталось %d" % g.swaps
+
+## Пасть набралась опыта: чем она обрастёт.
+func show_maw() -> void:
+	choice_t = 0.45
+	var tail: bool = g.offer[0].begins_with("maw_tail_")
+	choice_title.text = "Вторая пасть: кто вырастет на хвосте?" if tail else "%s: что отрастит пасть%s?" % [Kit.WORMS[g.maws.owner("head" if g.maws.tail == "" else "tail")].n, " на хвосте" if g.maws.tail != "" else ""]
+	for i in g.offer.size():
+		var u: Dictionary = g.maws.card(g.offer[i].trim_prefix("maw_"))
+		var b := button("", 16)
+		b.custom_minimum_size = Vector2(300, 300)
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_stylebox_override("normal", style(Color("#4a3350"), Color("#ffb3d1")))
+		b.pressed.connect(func(): if choice_t <= 0: g.take(i))
+		var v := column(b)
+		v.add_child(text("хвост" if tail else "пасть", 13, Color("#ffb3d1")))
+		v.add_child(picture(u.art, 96))
+		v.add_child(text(u.n.replace(" на хвосте", ""), 24, INK))
+		v.add_child(plain(u.d, 17))
+		v.add_child(text(str(i + 1), 15, DIM))
+		choice_row.add_child(b)
+	reroll.visible = false
 
 func capital(t: String) -> String:
 	return t[0].to_upper() + t.substr(1)
@@ -459,8 +478,7 @@ func refresh() -> void:
 		cards[k].b.disabled = not ok
 		cards[k].foot.text = "●".repeat(lvl) + "○".repeat(mx - lvl) + ("" if lvl >= mx else "  %d" % g.price(k))
 		cards[k].foot.add_theme_color_override("font_color", ACC if ok or lvl >= mx else DIM)
-	purse.text = ("Корм: %d" if g.classic else "Руда: %d") % int(g.save.food)
-	show_worms()
+	purse.text = "Корм: %d" % int(g.save.food)
 
 func show_den() -> void:
 	run.visible = false
@@ -468,6 +486,10 @@ func show_den() -> void:
 	choice.visible = false
 	den.visible = true
 	pause.visible = false
+	old_den.visible = g.classic
+	if not g.classic:
+		nest.open()
+		return
 	var fresh := int(g.save.runs) == 0
 	how.visible = fresh
 	den_box.visible = not fresh
@@ -478,7 +500,7 @@ func show_den() -> void:
 	if not fresh:
 		result.text = towns()
 		if g.clock > 0:
-			title.text = ("Столица съедена!" if g.classic else g.map.done) if g.won_now else ("Тебя добили %s" % g.hurt_by if g.hurt_by != "" and g.hp <= 0 else "Заход окончен")
+			title.text = "Столица съедена!" if g.won_now else ("Тебя добили %s" % g.hurt_by if g.hurt_by != "" and g.hp <= 0 else "Заход окончен")
 			var bits: Array = [g.map.n, "целей: %d" % g.goals.done, "время %d:%02d" % [int(g.clock) / 60, int(g.clock) % 60], "уровень %d" % g.level, Tune.NAMES[g.stage]]
 			if g.killed > 0:
 				bits.append("съедено охотников: %d" % g.killed)
@@ -486,113 +508,9 @@ func show_den() -> void:
 				bits.append("рекорд!")
 			if g.won_now:
 				bits.pop_front()
-			result.text = ("Царь-червь мёртв, защищать город больше некому.\nТы свернулся под руинами и впервые за всю жизнь уснул сытым.\n" if g.won_now and g.map.has("capital") else "") + "   ·   ".join(bits) + ("\nкорм +%d" if g.classic else "\nруда +%d") % g.pay() + ("\nОткрыт город: %s!" % g.news if g.news != "" else "") + teaser()
+			result.text = ("Царь-червь мёртв, защищать город больше некому.\nТы свернулся под руинами и впервые за всю жизнь уснул сытым.\n" if g.won_now else "") + "   ·   ".join(bits) + "\nкорм +%d" % g.pay()
 			go.text = "Ещё раз"
 	refresh()
-
-## Что ещё закрыто и сколько осталось: ближайшая причина сыграть снова.
-func teaser() -> String:
-	if g.classic:
-		return ""
-	var k: String = g.arms.next_lock()
-	if k == "":
-		return ""
-	var u: Dictionary = Kit.item(k)
-	return "\nЗакрыто: %s. Открыть: %s (%d из %d)" % [u.n, u.lock.t, mini(g.arms.have(k), u.lock.n), u.lock.n]
-
-## Червяки: кем охотиться. Закрытый виден тенью, с условием и счётом.
-func show_worms() -> void:
-	var on: bool = not g.classic and int(g.save.runs) > 0   # в самый первый раз выбирать не из чего
-	for q in steps + [worm_box, town_box]:
-		q.visible = on
-	for c in worm_box.get_children():
-		worm_box.remove_child(c)
-		c.queue_free()
-	if g.classic:
-		return
-	var now: String = g.save.get("worm", "gulper")
-	for w in Kit.WORMS:
-		var u: Dictionary = Kit.WORMS[w]
-		var open: bool = g.arms.unlocked(w)
-		var b := button("", 14)
-		b.custom_minimum_size = Vector2(350, 98)
-		b.disabled = not open
-		b.add_theme_stylebox_override("normal", style(Color("#2d3258") if w == now else PANEL, ACC if w == now else EDGE))
-		b.pressed.connect(func():
-			g.save.worm = w
-			g.store()
-			g.snd.play("click")
-			show_worms()
-			nudge())
-		var h := HBoxContainer.new()
-		h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 10)
-		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		h.add_theme_constant_override("separation", 10)
-		b.add_child(h)
-		var pic := picture(u.head, 56)
-		pic.custom_minimum_size.x = 74
-		pic.modulate = Color.WHITE if open else Color(0.12, 0.13, 0.24)
-		h.add_child(pic)
-		var v := VBoxContainer.new()
-		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		v.add_theme_constant_override("separation", 1)
-		h.add_child(v)
-		for q in [[u.n + (" · выбран" if w == now and open else ""), 17, INK if open else DIM], [u.d if open else "Закрыт: " + u.lock.t, 13, DIM], ["Начинает с оружия: " + Kit.WEAPONS[u.start].n if open else "%d из %d" % [mini(g.arms.have(w), u.lock.n), u.lock.n], 13, ACC if open else Color("#ffd58a")]]:
-			var l := text(q[0], q[1], q[2])
-			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			v.add_child(l)
-		worm_box.add_child(b)
-	show_towns()
-	steps[0].text = "1. Кем охотиться"
-	steps[1].text = "2. Какой город есть"
-	if on:
-		go.text = "Поползли!  %s → %s" % [Kit.WORMS[now if g.arms.unlocked(now) else "gulper"].n, Tune.CITIES[g.goal_town()].n]
-		go.custom_minimum_size.x = 520
-
-## Выбор сделан: кнопка подпрыгивает.
-func nudge() -> void:
-	go.pivot_offset = go.size / 2
-	var t := go.create_tween()
-	t.tween_property(go, "scale", Vector2(1.08, 1.12), 0.09)
-	t.tween_property(go, "scale", Vector2.ONE, 0.16).set_trans(Tween.TRANS_BACK)
-
-## Города: открытые, выбранный и закрытые с условием и счётом.
-func show_towns() -> void:
-	for c in town_box.get_children():
-		town_box.remove_child(c)
-		c.queue_free()
-	if g.classic:
-		return
-	var now: int = g.goal_town()
-	for i in Kit.TOWNS.size():
-		var open: bool = g.open(i)
-		var b := button("", 14)
-		b.custom_minimum_size = Vector2(212, 128)
-		b.disabled = not open
-		b.add_theme_stylebox_override("normal", style(Color("#2d3258") if i == now else PANEL, ACC if i == now else EDGE))
-		b.pressed.connect(func():
-			g.save.town = i
-			g.store()
-			g.snd.play("click")
-			show_worms()
-			nudge())
-		var v := column(b)
-		v.add_theme_constant_override("separation", 1)
-		var view := postcard(i, 52)
-		view.modulate = Color.WHITE if open else Color(0.25, 0.26, 0.36)
-		v.add_child(view)
-		v.add_child(text(Tune.CITIES[i].n, 15, INK if open else DIM))
-		var won := int(g.save.wins.get(str(i), 0)) > 0
-		var want: int = Kit.TOWNS[i].open
-		var foot: String = "Открыть: " + Kit.TOWNS[i].get("t", "") if not open else "пройден" if won else "лучший заход %d:%02d" % [int(g.best(i)) / 60, int(g.best(i)) % 60] if g.best(i) > 0 else "ещё не был"
-		var l := text(foot, 12, Color("#ffd58a") if not open else ACC if won else DIM)
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		v.add_child(l)
-		if not open and want > 0 and g.open(i - 1):
-			v.add_child(text("сейчас %d из %d" % [int(g.save.get("tops", {}).get(str(i - 1), 0)), want], 12, DIM))
-		town_box.add_child(b)
 
 ## Какие города уже пройдены.
 func towns() -> String:
@@ -657,6 +575,8 @@ func tick(dt: float) -> void:
 		tip.text = g.maws.hint()
 	elif g.bonus.note_t > 0:
 		tip.text = g.bonus.note
+	elif g.maws.can_feast and g.boss.on and not g.maws.feasting():
+		tip.text = "Q — начать Бешенство: тебя не ранить"
 	elif g.bonus.can_call():
 		tip.text = "E — вызвать вожака" + (": оружие созрело!" if not g.arms.ready().is_empty() else "")
 	elif g.form.tip_t > 0:
@@ -672,6 +592,8 @@ func tick(dt: float) -> void:
 			tip.text = "Внизу тоже есть еда: самородки, корни жизни и лакуны с личинками"
 		elif not g.classic and g.clock < 48:
 			tip.text = "Жёлтые ромбы на карте внизу — узлы: убей сторожа и забери оружие или хлам"
+		elif not g.classic and g.clock < 64:
+			tip.text = "Ешь пастью: слева вверху растут её опыт и обжорство. Опыт даёт улучшение, обжорство — Бешенство"
 	elif g.town > 0 and g.town_time < 12:
 		tip.text = g.map.rule
 	bar.queue_redraw()
@@ -717,9 +639,9 @@ func draw_bar() -> void:
 	if g.boss.on:
 		bar.draw_rect(Rect2(x - 4, y - 12, wd + 8, 20), BG)
 		bar.draw_rect(Rect2(x, y - 8, wd * g.boss.hp / g.boss.top, 12), RED)
-		put(g.boss.title() + (": выдохся, грызи!" if g.boss.mode == "tired" else ": бей в хвост"), x, y + 26, wd, 17, INK)
+		put(g.boss.title() + ": " + g.boss.state(), x, y + 26, wd, 17, INK)
 		y += 52
-		arrow(g.boss.tail())
+		arrow(g.boss.weak())
 	if g.combo >= 5:
 		put("×%d" % g.combo, x, y + 6, wd, 26, Color("#ffd58a"))
 	var big: Dictionary = g.wrath.champ()
@@ -735,6 +657,8 @@ func draw_bar() -> void:
 	if not g.lesson.on:
 		draw_anger()
 	draw_perks()
+	if not g.classic:
+		draw_grown()
 	if g.rec.on():
 		bar.draw_circle(Vector2(30, bar.size.y - 24), 5, RED)
 		put("запись плейтеста · B — скучно", 42, bar.size.y - 18, 330, 15, DIM, HORIZONTAL_ALIGNMENT_LEFT)
@@ -867,31 +791,70 @@ func draw_kit() -> void:
 
 	draw_maws()
 
-## Под местами — пасти: своя и на хвосте, точки — улучшения. Ниже сытость: полна — начнётся Обжорство.
+## Справа от мест: головы, своя и на хвосте, с тем, что уже выросло, и две шкалы — опыт пасти и обжорство.
 func draw_maws() -> void:
-	if true:
-		var at := Vector2(22, 58 + Kit.SLOTS * 36 + 44)
-		var k: float = 1.0 if g.maws.ready or g.maws.feasting() else clampf(g.maws.full / g.maws.need(), 0, 1)
-		bar.draw_rect(Rect2(at - Vector2(2, 2), Vector2(92, 12)), BG)
-		bar.draw_rect(Rect2(at, Vector2(88, 8)), EDGE)
-		bar.draw_rect(Rect2(at, Vector2(88 * k, 8)), Color("#ffb3d1").lerp(Color("#ffd58a"), 0.5 + 0.5 * sin(g.now * 8)) if k >= 1.0 else Color("#ffb3d1"))
-		put("сытость", at.x, at.y + 23, 88, 12, Color("#ffb3d1"))
+	var m = g.maws
+	var at := Vector2(122, 58)
+	var mad: bool = m.feasting()
+	var done: bool = m.options().is_empty()
+	var hot := Color("#ffb3d1").lerp(Color("#ffd58a"), 0.5 + 0.5 * sin(g.now * 9))
+	bar.draw_rect(Rect2(at, Vector2(160, 54 if done else 68)), Color(BG, 0.7))
+	bar.draw_rect(Rect2(at, Vector2(160, 54 if done else 68)), hot if mad or m.ready else Color(EDGE, 0.9), false, 2.0)
 	for i in 2:
 		var place: String = ["head", "tail"][i]
-		var who: String = g.maws.owner(place)
-		var at := Vector2(22 + i * 46, 58 + Kit.SLOTS * 36 + 6)
-		bar.draw_rect(Rect2(at, Vector2(42, 32)), Color(BG, 0.7 if who != "" else 0.35))
-		bar.draw_rect(Rect2(at, Vector2(42, 32)), Color("#ffd58a") if g.maws.fused != "" else Color("#ffb3d1", 0.9 if who != "" else 0.25), false, 1.5)
+		var who: String = m.owner(place)
 		if who == "":
 			continue
-		var t := Art.tex(Kit.WORMS[who].head)
-		if t:
-			var s: Vector2 = t.get_size() * minf(32.0 / t.get_width(), 23.0 / t.get_height())
-			bar.draw_texture_rect(t, Rect2(at + Vector2(21, 13) - s / 2, s), false)
+		var c := at + Vector2(24 + i * 78, 18)
+		var pop: float = 1.0 + (0.5 * maxf(0.0, 1.0 - absf(m.fresh.t - 3.9) * 3.0) if not m.fresh.is_empty() else 0.0)
+		picture_at(Kit.WORMS[who].head, c, 36 * pop, 27 * pop)
 		var n := 0
 		for k in Kit.MAWS[who]:
-			bar.draw_rect(Rect2(at + Vector2(12 + n * 10, 27), Vector2(8, 3)), Color("#ffb3d1") if g.maws.has(place, k) else EDGE)
+			var p := c + Vector2(27 + n * 17, 0)
+			bar.draw_circle(p, 7.5, Color("#4a3a5e") if m.has(place, k) else Color(EDGE, 0.8))
+			if m.has(place, k):
+				picture_at(Kit.MAWS[who][k].art, p, 13, 13)
 			n += 1
+	var y: float = at.y + 43
+	if not done:
+		gauge("пасть", at.x + 8, y, clampf(m.lore / m.grow_need(), 0, 1), Color("#a6ed91"))
+		y += 14
+	gauge("бешенство" if mad else "укуси!" if m.ready else "обжорство", at.x + 8, y, m.left / m.sec() if mad else 1.0 if m.ready else clampf(m.full / m.need(), 0, 1), hot if mad or m.ready else Color("#ff8fbf"))
+
+func gauge(t: String, x: float, y: float, k: float, col: Color) -> void:
+	put(t, x, y + 4, 70, 11, col, HORIZONTAL_ALIGNMENT_LEFT)
+	bar.draw_rect(Rect2(x + 70, y - 4, 74, 8), BG)
+	bar.draw_rect(Rect2(x + 71, y - 3, 72, 6), EDGE)
+	bar.draw_rect(Rect2(x + 71, y - 3, 72 * k, 6), col)
+
+func picture_at(art: String, c: Vector2, w: float, h: float, tint := Color.WHITE) -> void:
+	var t := Art.tex(art)
+	if t:
+		var s: Vector2 = t.get_size() * minf(w / t.get_width(), h / t.get_height())
+		bar.draw_texture_rect(t, Rect2(c - s / 2, s), false, tint)
+
+## Пасть выросла сама, без выбора: плашка под шкалой здоровья с названием и тем, что это даёт, потом значок улетает к головам.
+func draw_grown() -> void:
+	var f: Dictionary = g.maws.fresh
+	if f.is_empty():
+		return
+	var u: Dictionary = g.maws.card(f.k)
+	var c := Vector2(bar.size.x / 2, 176)   # не заслоняет червя: в это время он беснуется
+	var home := Vector2(160, 76)
+	if f.t > 3.4:
+		var k: float = ease(clampf((f.t - 3.4) / 0.5, 0, 1), 2.0)
+		if k < 1.0:
+			picture_at(u.art, (c - Vector2(218, 0)).lerp(home, k), lerpf(84, 30, k), lerpf(84, 30, k))
+		return
+	var a: float = clampf(f.t * 5.0, 0, 1)
+	var wd: float = 560.0 * (0.85 + 0.15 * ease(a, 0.3))
+	bar.draw_style_box(style(Color(BG, 0.9 * a), Color(Color("#ffd58a"), a)), Rect2(c - Vector2(wd / 2, 56), Vector2(wd, 112)))
+	picture_at(u.art, c - Vector2(218, 0), 84 * (1.0 + 0.5 * maxf(0.0, 0.4 - f.t)), 84, Color(1, 1, 1, a))
+	var x: float = c.x - 162
+	put(("ВТОРАЯ ПАСТЬ НА ХВОСТЕ" if f.k.begins_with("tail_") else "ПАСТИ СРОСЛИСЬ" if f.k.begins_with("fuse_") else "ПАСТЬ ВЫРОСЛА"), x, c.y - 30, 430, 14, Color(Color("#ffb3d1"), a), HORIZONTAL_ALIGNMENT_LEFT)
+	put(u.n, x, c.y - 4, 430, 25, Color(Color("#ffd58a"), a), HORIZONTAL_ALIGNMENT_LEFT)
+	bar.draw_multiline_string_outline(font, Vector2(x, c.y + 15), u.d, HORIZONTAL_ALIGNMENT_LEFT, 430, 14, 3, 6, Color(BG, a))
+	bar.draw_multiline_string(font, Vector2(x, c.y + 15), u.d, HORIZONTAL_ALIGNMENT_LEFT, 430, 14, 3, Color(INK, a))
 
 ## Карта города одной полоской: что осталось, где червь, где событие.
 func draw_map(W: float) -> void:

@@ -10,6 +10,7 @@ const INK := Color("#191b32")
 var g
 var on := false
 var used := false
+var times := 0           # сколько раз уже спасала
 var left := 0.0
 var need := 0
 var got := 0
@@ -22,6 +23,7 @@ func _init(game) -> void:
 func reset() -> void:
 	on = false
 	used = false
+	times = 0
 	pace = 0.0
 	fresh = 0
 
@@ -30,7 +32,8 @@ func begin() -> bool:
 	if g.classic or used or on or g.map.has("calm"):
 		return false
 	on = true
-	used = true
+	times += 1
+	used = times > int(g.meta("agony"))
 	left = Kit.AGONY.sec
 	got = 0
 	need = clampi(roundi(pace * Kit.AGONY.sec * Kit.AGONY.part), Kit.AGONY.least, Kit.AGONY.most)

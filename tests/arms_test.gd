@@ -455,26 +455,29 @@ func run() -> void:
 	game.save.kit = {}
 	game.save.stat = {}
 	fresh({"thorn": 1})
-	check(not game.arms.unlocked("brood") and game.arms.have("brood") == 0, "Кладка закрыта")
-	for i in 25: game.arms.count("cocoon")
+	check(not game.arms.unlocked("aura") and game.arms.have("aura") == 0, "Жар закрыт")
+	game.save.stat.with_sala = 300.0
 	game.arms.watch_cd = 0.0
 	game.arms.watch(0.1)
-	check(game.arms.unlocked("brood"), "25 коконов открывают Кладку")
+	check(game.arms.unlocked("aura"), "пять минут Саламандрой открывают Жар")
+	game.save.stat.with_hen = 300.0
+	game.town = 4
 	game.perks.brood = 3
 	game.arms.watch_cd = 0.0
 	game.arms.watch(0.1)
-	check(game.arms.unlocked("doll"), "третий ранг Кладки открывает Матрёшку")
-	check(game.hud.teaser().begins_with("\nЗакрыто: "), "после захода видно, что открыть дальше: " + game.hud.teaser().strip_edges())
+	check(game.arms.unlocked("brood") and game.arms.unlocked("doll"), "пять минут Наседкой открывают Кладку, третий ранг — Матрёшку")
+	game.town = 0
+	check(game.arms.next_lock() != "", "видно, что открыть дальше: " + game.arms.next_lock())
 	check(Kit.pairs("doll") == ["mine", "brood"] and game.arms.mates("mine") == ["doll"], "у Матрёшки две пары")
 	for w in Kit.WEAPONS: check(Kit.JUNK.has(Kit.WEAPONS[w].key) and Kit.WEAPONS[w].r.size() == 4, "у оружия есть пара и тексты рангов: " + Kit.WEAPONS[w].n)
 
 	# хлам
 	fresh()
-	var base: Array = [game.power(), game.hp_max(), game.pace(), game.arms.longer(), game.arms.pull()]
+	var base: Array = [game.power(), game.hp_max(), game.pace(), game.arms.longer(), game.ore.radius()]
 	game.perks = {"weight": 1, "fridge": 1, "turbine": 1, "hydrant": 1, "lode": 1, "till": 1}
 	game.perks.merge({"bell": 1, "battery": 1, "rail": 1, "hose": 1, "doll": 1})
 	check(game.arms.area() > 1.0 and game.arms.quick() < 1.0 and game.want_segs() == 9, "Колокол, Аккумулятор и Шланг работают")
-	var more: Array = [game.power(), game.hp_max(), game.pace(), game.arms.longer(), game.arms.pull()]
+	var more: Array = [game.power(), game.hp_max(), game.pace(), game.arms.longer(), game.ore.radius()]
 	check(range(5).all(func(i): return more[i] > base[i]), "каждый хлам что-то даёт")
 	game.xp = 0.0; game.learn(100.0)
 	check(is_equal_approx(game.xp, 72.0), "Касса: +8% опыта")

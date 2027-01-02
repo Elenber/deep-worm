@@ -207,7 +207,7 @@ func step(dt: float) -> void:
 			if not c.still:
 				slide(c, dt)
 			continue
-		var ground: float = g.stand_at(c.x)
+		var ground: float = g.stand_at(c.x) + c.get("dip", 0.0)
 		if c.still and ground == c.ground:
 			continue
 		c.ground = ground

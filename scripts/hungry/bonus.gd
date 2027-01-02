@@ -25,7 +25,7 @@ func has(k: String) -> bool:
 
 func reset() -> void:
 	banned = {}
-	bans = Kit.BANS if has("banish") else 0
+	bans = (Kit.BANS if has("banish") else 0) + int(g.meta("ban"))
 	call_cd = Kit.CALL.first
 	note_t = 0.0
 
@@ -94,7 +94,7 @@ func relic(q: Dictionary) -> void:
 	g.store()
 	var u: Dictionary = Kit.RELICS[q.id]
 	if q.id == "banish":
-		bans = Kit.BANS
+		bans += Kit.BANS
 	note = "%s: %s" % [u.n, u.d]
 	note_t = 9.0
 	g.rec.note("relic", {"k": q.id})

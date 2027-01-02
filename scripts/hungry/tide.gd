@@ -33,6 +33,13 @@ func reset() -> void:
 func step(dt: float) -> void:
 	if g.map.has("calm"):
 		return
+	if not g.classic and (g.boss.on or g.lands.on("arena")):   # с боссом один на один: налёты и толчки ждут
+		if phase != "":
+			turn()
+		left = maxf(left, 8.0)
+		under = 0.0
+		hits = []
+		return
 	left -= dt
 	if left <= 0:
 		turn()

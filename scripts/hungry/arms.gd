@@ -36,6 +36,7 @@ var flashes: Array = []   # вспышки у стволов: {i — ствол,
 
 var more                  # оружие, которое открывается по ходу игры
 var watch_cd := 0.0
+var found: Array = []     # что открылось за этот заход
 
 func _init(game) -> void:
 	g = game
@@ -44,6 +45,7 @@ func _init(game) -> void:
 ## Новый заход: в руках только оружие червяка.
 func reset() -> void:
 	evo = {}
+	found = []
 	new_town()
 	if not g.classic:
 		g.perks[Kit.WORMS[g.worm].start] = 1
@@ -93,12 +95,17 @@ func unlocked(k: String) -> bool:
 func ready() -> Array:
 	return weapons().filter(func(k): return not evolved(k) and g.up(k) >= Kit.RANKS and g.up(Kit.WEAPONS[k].key) > 0)
 
+## Сколько карточек на выбор.
+func many() -> int:
+	return 4 if g.bonus.has("fourth") else 3
+
 func offer() -> Array:
+	var m := many()
 	if g.prize > 0:
 		var ripe := ready()
 		if not ripe.is_empty():
 			ripe.shuffle()
-			return ripe.slice(0, 3).map(func(k): return "evo_" + k)
+			return ripe.slice(0, m).map(func(k): return "evo_" + k)
 	var own: Array = (weapons() + junk()).filter(func(k): return g.up(k) < Kit.top(k) and not g.bonus.banned.has(k))
 	own.shuffle()
 	var fresh: Array = []
@@ -109,7 +116,7 @@ func offer() -> Array:
 	fresh = fresh.filter(func(k): return not g.bonus.banned.has(k))
 	fresh.shuffle()
 	if g.prize > 0:   # добыча вожака растит то, что уже есть
-		return (own + fresh).slice(0, 3)
+		return (own + fresh).slice(0, m)
 	# чаще показываем пару к тому, что уже взято
 	if randf() < 0.5:
 		for k in fresh:
@@ -118,8 +125,8 @@ func offer() -> Array:
 				fresh.push_front(k)
 				break
 	var n := 1 if randf() < 0.5 else 2
-	var out: Array = own.slice(0, n) + fresh.slice(0, 3 - n)
-	out += (own.slice(n) + fresh.slice(3 - n)).slice(0, 3 - out.size())
+	var out: Array = own.slice(0, n) + fresh.slice(0, m - n)
+	out += (own.slice(n) + fresh.slice(m - n)).slice(0, m - out.size())
 	out.shuffle()
 	return out
 
@@ -142,6 +149,7 @@ func take(k: String) -> void:
 
 func evolve(k: String) -> void:
 	evo[k] = true
+	peak("evos", evo.size())
 	g.rec.note("evolve", {"k": k})
 	g.hud.flash(Kit.WEAPONS[k].evo.n + "!", GOLD)
 	for r in [220.0, 340.0, 460.0]:
@@ -158,8 +166,11 @@ func watch(dt: float) -> void:
 	if watch_cd > 0:
 		return
 	watch_cd = 0.5
+	if not g.save.has("stat"):
+		g.save.stat = {}
+	g.save.stat["with_" + g.worm] = maxf(float(g.save.stat.get("with_" + g.worm, 0.0)), g.clock)   # лучший заход этим червяком
 	for k in Kit.locked():
-		if not unlocked(k) and have(k) >= Kit.item(k).lock.n:
+		if not unlocked(k) and near_open(k) and have(k) >= Kit.item(k).lock.n:
 			open(k)
 
 ## Счёт, который копится между заходами.
@@ -169,6 +180,19 @@ func count(what: String, n := 1.0) -> void:
 	if not g.save.has("stat"):
 		g.save.stat = {}
 	g.save.stat[what] = float(g.save.stat.get(what, 0.0)) + n
+	if g.town > 0:   # и отдельно в каждом городе: у них свои задания
+		var here := "%s@%d" % [what, g.town]
+		g.save.stat[here] = float(g.save.stat.get(here, 0.0)) + n
+
+## Лучший результат за один заход.
+func peak(what: String, n: float) -> void:
+	if not g.save.has("stat"):
+		g.save.stat = {}
+	g.save.stat[what] = maxf(float(g.save.stat.get(what, 0.0)), n)
+
+## Можно ли открыть предмет прямо в этом заходе.
+func near_open(k: String) -> bool:
+	return Kit.item(k).lock.k == "with" or g.town >= Kit.town(k)
 
 ## Сколько уже сделано для открытия предмета.
 func have(k: String) -> int:
@@ -177,18 +201,20 @@ func have(k: String) -> int:
 		"clock": return int(g.clock)
 		"level": return g.level
 		"segs": return g.want_segs()
-		"with": return int(g.clock) if g.worm == l.of else 0
+		"with": return int(g.save.get("stat", {}).get("with_" + l.of, 0))
 		"folk": return g.tally.get("folk", 0)
 		"rank": return l.of.map(func(w): return g.up(w)).max()
-	return int(g.save.get("stat", {}).get(l.k, 0))
+	return int(g.save.get("stat", {}).get(l.k if Kit.town(k) == 0 else "%s@%d" % [l.k, Kit.town(k)], 0))
 
 ## Что откроется раньше всего: для экрана после захода. Пусто — открыто всё.
 func next_lock() -> String:
 	var best := ""
 	var bk := -1.0
 	for k in Kit.locked():
+		if unlocked(k) or not g.open(Kit.town(k)) or (Kit.item(k).lock.k == "with" and not unlocked(Kit.item(k).lock.of)):
+			continue   # туда ещё не добраться, дразнить рано
 		var part: float = float(have(k)) / Kit.item(k).lock.n
-		if not unlocked(k) and part > bk:
+		if part > bk:
 			bk = part
 			best = k
 	return best
@@ -199,6 +225,7 @@ func open(k: String) -> void:
 	if not g.save.has("kit"):
 		g.save.kit = {}
 	g.save.kit[k] = 1
+	found.append(k)
 	g.store()
 	g.rec.note("unlock", {"k": k})
 	g.hud.flash(("Открыт червяк: %s!" if Kit.WORMS.has(k) else "Открыто: %s!") % Kit.item(k).n, GOLD)
@@ -209,22 +236,18 @@ func reach() -> float:
 	return 1.0 if g.classic else Kit.WORMS[g.worm].reach
 
 func force() -> float:
-	return 1.0 + 0.12 * g.up("weight")
+	return 1.0 + 0.12 * g.up("weight") + g.meta("might")
 
 func longer() -> float:
-	return 1.0 + 0.25 * g.up("hydrant")
+	return 1.0 + 0.25 * g.up("hydrant") + g.meta("long")
 
 ## Колокол: размах всего оружия.
 func area() -> float:
-	return 1.0 + 0.12 * g.up("bell")
+	return 1.0 + 0.12 * g.up("bell") + g.meta("area")
 
 ## Аккумулятор: во сколько раз короче перезарядка.
 func quick() -> float:
-	return pow(0.92, g.up("battery"))
-
-## Насколько дальше летит добыча.
-func pull() -> float:
-	return 1.0 + 0.8 * g.up("lode")
+	return pow(0.92, g.up("battery")) * (1.0 - g.meta("haste"))
 
 # ---------- каждый кадр ----------
 func step(dt: float) -> void:
@@ -266,12 +289,13 @@ func sweep(touch: Callable, d: float) -> int:
 		if f.hp > 0 and touch.call(f.p + Vector2(0, -8 if f.k != "drone" else 0), 14.0 * g.wrath.big(f)):
 			g.hurt(f, d)
 			dead += int(f.hp <= 0)
+	g.lands.hurt(touch, d)
 	for c in g.events.cars.duplicate():
 		if touch.call(c.p + Vector2(0, -14), 20.0):
 			g.events.bite(c.p + Vector2(0, -14), 4.0, d)
 	if g.boss.on and g.boss.sore <= 0:
 		for i in range(g.boss.segs.size() - 1, -1, -1):
-			if touch.call(g.boss.segs[i], 16.0):
+			if touch.call(g.boss.segs[i], 16.0 * g.boss.z):
 				g.boss.bite(g.boss.segs[i], 2.0, d)
 				break
 	return dead
@@ -592,7 +616,7 @@ func flame(dt: float) -> void:
 ## Стволы на спине: откуда стреляет каждый.
 func muzzles() -> Array:
 	var out: Array = []
-	var n: int = g.up("turret") + 1 + g.up("doll")
+	var n: int = g.up("turret") + 1 + g.extra()
 	for i in range(1, g.segs.size() - 1, 2):
 		if out.size() >= n:
 			break
@@ -630,7 +654,7 @@ func turrets(dt: float) -> void:
 	aim_at = to
 	aim_t = 0.6
 	var n: int = g.up("turret")
-	gun_cd = 0.9 / (n + 1 + g.up("doll")) / (1.0 + 3.0 * heat) * quick()
+	gun_cd = 0.9 / (n + 1 + g.extra()) / (1.0 + 3.0 * heat) * quick()
 	if battery:
 		heat += gun_cd / 3.0
 		if heat >= 1.0:
@@ -664,7 +688,7 @@ func target(from: Vector2, far: float) -> Dictionary:
 	return {}
 
 func where(o: Dictionary) -> Vector2:
-	return g.boss.tail() if o.has("boss") else o.p + Vector2(0, -8 if o.get("k", "") in ["tank", "mob", "bunker"] else 0)
+	return g.boss.weak() if o.has("boss") else o.p + Vector2(0, -8 if o.get("k", "") in ["tank", "mob", "bunker"] else 0)
 
 ## Пуля доворачивает на цель: охотник быстрый, по прямой в него не попасть.
 func steer(b: Dictionary) -> void:
@@ -691,7 +715,7 @@ func struck(p: Vector2, d: float) -> bool:
 			return true
 	if g.boss.on:
 		for i in range(g.boss.segs.size() - 1, -1, -1):
-			if g.boss.segs[i].distance_to(p) < 24.0:
+			if g.boss.segs[i].distance_to(p) < 24.0 * g.boss.z:
 				g.boss.bite(g.boss.segs[i], 2.0, d)
 				return true
 	return false

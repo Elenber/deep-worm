@@ -78,7 +78,7 @@ func snap() -> void:
 		return
 	note("tick", {"town": g.town, "tt": snappedf(g.town_time, 0.1), "share": snappedf(g.city.share(), 0.001), "goal": g.map.get("win", 99.0), "need": roundi(g.need()), "hp": roundi(g.hp), "max": roundi(g.hp_max()),
 		"lvl": g.level, "mass": roundi(g.mass), "stage": g.stage, "anger": snappedf(g.wrath.anger, 0.01), "x": roundi(g.pos.x), "food": snappedf(g.food - acc.food, 0.1),
-		"floors": acc.floors, "left": left(), "hurt": acc.hurt, "air": snappedf(acc.air, 0.1), "grind": snappedf(acc.grind, 0.1), "up": roundi(acc.up), "dash": acc.dash, "gems": acc.gems, "ore": roundi(acc.ore), "lies": g.ore.list.size(), "beasts": acc.beasts, "deep": snappedf(acc.deep, 0.1), "tide": g.tide.phase,
+		"floors": acc.floors, "left": left(), "hurt": acc.hurt, "air": snappedf(acc.air, 0.1), "grind": snappedf(acc.grind, 0.1), "up": roundi(acc.up), "dash": acc.dash, "gems": acc.gems, "ore": roundi(acc.ore), "lies": g.ore.list.size(), "fell": roundi(g.ore.fell), "took": roundi(g.ore.took), "got": roundi(g.ore.got), "beasts": acc.beasts, "deep": snappedf(acc.deep, 0.1), "tide": g.tide.phase,
 		"foes": g.foes.size(), "hunters": g.wrath.hunters.size(), "event": g.events.cur.get("k", ""), "boss": roundi(g.boss.hp) if g.boss.on else 0, "fps": roundi(acc.fps)})
 	clear()
 
@@ -101,7 +101,7 @@ func end(how: String) -> void:
 		return
 	snap()
 	note("end", {"how": how, "by": g.hurt_by if how == "death" else "", "town": g.town, "lvl": g.level, "hits": g.hits, "events": g.events.done, "killed": g.killed,
-		"goals": g.goals.done, "form": g.form.kind, "path": g.form.path, "perks": g.perks, "evo": g.arms.evo.keys(), "tail": g.maws.tail, "maw": g.maws.ups.keys(), "fused": g.maws.fused, "agony": g.agony.used, "food": roundi(g.food), "got": roundi(g.ore.got), "pay": g.pay()})
+		"goals": g.goals.done, "form": g.form.kind, "path": g.form.path, "perks": g.perks, "evo": g.arms.evo.keys(), "tail": g.maws.tail, "maw": g.maws.ups.keys(), "fused": g.maws.fused, "agony": g.agony.used, "food": roundi(g.food), "got": roundi(g.ore.got), "fell": roundi(g.ore.fell), "took": roundi(g.ore.took), "pay": g.pay()})
 	file = null
 
 func folder() -> void:

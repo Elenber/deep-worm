@@ -41,6 +41,7 @@ func step(_dt: float) -> void:
 			continue
 		if g.pos.y > line - 40 and g.pos.y < line + 230 * sqrt(g.size()):
 			v.used = g.clock
+			g.arms.count("vent")
 			g.pos = Vector2(v.x, line - 12)
 			g.vel = Vector2(g.vel.x * 0.25, -930.0 * pow(g.size(), 0.25))
 			g.ang = g.vel.angle()

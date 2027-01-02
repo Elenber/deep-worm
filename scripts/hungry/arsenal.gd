@@ -35,6 +35,8 @@ var clouds: Array = []    # {p, r, l}
 var eggs: Array = []      # {p, t}
 var egg_cd := 0.0
 var aura_cd := 0.0
+var jets: Array = []      # струи Жерла: {x, t — до удара, l, r}
+var jet_cd := 0.0
 
 func _init(game) -> void:
 	g = game
@@ -56,6 +58,8 @@ func new_town() -> void:
 	eggs = []
 	egg_cd = 2.0
 	aura_cd = 0.0
+	jets = []
+	jet_cd = 1.0
 
 func s() -> float:
 	return sqrt(g.size())
@@ -71,10 +75,12 @@ func step(dt: float) -> void:
 		spark(dt)
 	if g.up("spore") > 0 or not sick.is_empty():
 		spores(dt)
-	if g.up("brood") > 0:
+	if g.up("brood") > 0 or g.maws.hen() or not eggs.is_empty():
 		brood(dt)
 	if g.up("aura") > 0:
 		aura(dt)
+	if g.up("vent") > 0 or not jets.is_empty():
+		vents(dt)
 	for list in [bolts, clouds]:
 		for i in range(list.size() - 1, -1, -1):
 			list[i].l -= dt
@@ -174,7 +180,7 @@ func mining(dt: float) -> void:
 	mine_cd -= dt
 	if n > 0 and mine_cd <= 0 and not g.segs.is_empty():
 		mine_cd = (2.8 - 0.3 * n) * arms.quick()
-		for i in 1 + g.up("doll"):
+		for i in 1 + g.extra():
 			var p: Vector2 = g.segs[-1] + Vector2(randf_range(-26, 26), randf_range(-20, 20)) * i
 			p.y = maxf(p.y, g.line_at(p.x) + 8)   # в полёте падают на землю
 			lay(p, false)
@@ -275,7 +281,7 @@ func spark(dt: float) -> void:
 	var hit: Array = []
 	var from: Vector2 = g.pos
 	var far: float = 280.0 * s() * arms.area()
-	for i in 2 + n + g.up("doll"):
+	for i in 2 + n + g.extra():
 		var e := nearest(all, from, far, func(q): return q.o.hp <= 0 or hit.any(func(h): return is_same(h, q.o)))
 		if e.is_empty():
 			break
@@ -406,11 +412,12 @@ func scorch(touch: Callable) -> void:
 
 # ---------- Кладка ----------
 func brood(dt: float) -> void:
-	var n: int = g.up("brood")
+	var n: int = maxi(1, g.up("brood"))
+	var lays: bool = g.up("brood") > 0
 	var swarm: bool = arms.evolved("brood")
-	var most: int = 1 + n / 2 + g.up("doll")
+	var most: int = 1 + n / 2 + g.extra()
 	egg_cd -= dt
-	if egg_cd <= 0 and g.form.kids.size() + eggs.size() < most and not g.segs.is_empty():
+	if lays and egg_cd <= 0 and g.form.kids.size() + eggs.size() < most and not g.segs.is_empty():
 		egg_cd = (6.0 - 0.6 * n) * arms.quick()
 		var p: Vector2 = g.segs[-1]
 		p.y = maxf(p.y, g.line_at(p.x) + 14)
@@ -422,7 +429,7 @@ func brood(dt: float) -> void:
 			eggs.remove_at(i)
 	for k in g.form.kids.duplicate():
 		k.l -= dt
-		k.w = 0.22 + 0.06 * n
+		k.w = (0.22 + 0.06 * n) * g.maws.kid_k()
 		if swarm and not k.has("split") and k.l < k.full * 0.5:
 			k.split = true
 			if g.form.kids.size() < KIDS:
@@ -440,6 +447,68 @@ func born(p: Vector2, l: float) -> void:
 	g.form.kids.append({"p": p, "v": Vector2.ZERO, "a": randf() * TAU, "segs": segs, "to": p, "cd": 0.0, "bite": 0.0, "w": 0.3, "l": l, "full": l})
 	g.burst(p, 10, GOLD, 220)
 	g.snd.play("eat", p.distance_to(g.pos), 1.5)
+
+# ---------- Жерло ----------
+const JET := 260.0   # высота струи
+
+func jet_r() -> float:
+	return (26.0 + 4.0 * g.up("vent")) * s() * arms.area()
+
+func jet(x: float, wait: float) -> void:
+	jets.append({"x": clampf(x, 40, g.right() - 40), "t": wait, "l": 0.45 * arms.longer(), "r": jet_r(), "hit": 0.0})
+
+func vents(dt: float) -> void:
+	var n: int = g.up("vent")
+	jet_cd -= dt
+	if n > 0 and jet_cd <= 0:
+		jet_cd = (3.0 - 0.25 * n) * arms.quick()
+		var far: float = 520.0 * s()
+		var marks: Array = everyone().filter(func(e): return e.o.hp > 0 and absf(e.p.x - g.pos.x) < far and e.p.y < g.line_at(e.p.x) + 200).map(func(e): return e.p.x)
+		marks.shuffle()
+		var houses: Array = g.city.cols.filter(func(c): return not c.list.is_empty() and absf(c.x - g.pos.x) < far)
+		for i in (3 if n >= 5 else 2 if n >= 3 else 1) + g.extra():
+			if i < marks.size():
+				jet(marks[i], 0.3 + 0.08 * i)
+			elif not houses.is_empty():
+				jet(houses.pick_random().x, 0.3 + 0.08 * i)
+		if arms.evolved("vent") and not jets.is_empty():   # Извержение бежит по улице
+			var from: float = jets[-1].x
+			for k in range(1, 5):
+				for side in [-1, 1]:
+					jet(from + side * k * 95.0 * s(), 0.3 + 0.13 * k)
+	for i in range(jets.size() - 1, -1, -1):
+		var q: Dictionary = jets[i]
+		q.t -= dt
+		if q.t > 0:
+			continue
+		q.l -= dt
+		q.hit -= dt
+		if q.l <= 0:
+			jets.remove_at(i)
+			continue
+		if q.hit <= 0:
+			q.hit = 0.15
+			var line: float = g.line_at(q.x)
+			var d: float = g.power() * (0.9 + 0.3 * maxi(1, n))
+			var touch := func(p: Vector2, pad: float) -> bool:
+				return absf(p.x - q.x) < q.r + pad and p.y > line - JET * s() and p.y < line + 170
+			arms.sweep(touch, d)
+			arms.gather(touch)
+			g.city.cut(Vector2(q.x - q.r, line - 20), Vector2(q.x + q.r, line - 20), JET * s() * 0.8, d, 0.12)
+			g.shake = maxf(g.shake, 3)
+			if q.l > 0.3:
+				g.snd.play("steam", absf(q.x - g.pos.x), 0.8)
+
+func draw_jets() -> void:
+	for q in jets:
+		var line: float = g.line_at(q.x)
+		if q.t > 0:
+			g.draw_line(Vector2(q.x, line + 150), Vector2(q.x, line), Color(FIRE, 0.45), q.r * 0.8)
+			continue
+		var h: float = JET * s() * clampf(q.l * 5.0, 0.2, 1.0)
+		for k in 3:
+			var w: float = q.r * (2.0 - 0.6 * k) + 4 * sin(g.now * 30 + k)
+			g.draw_rect(Rect2(q.x - w / 2, line - h, w, h + 90), [Color(1.0, 0.4, 0.2, 0.55), Color(1.0, 0.62, 0.25, 0.75), Color(1.0, 0.9, 0.65, 0.9)][k])
 
 # ---------- Жар ----------
 func aura_r() -> float:
@@ -462,6 +531,7 @@ func aura(dt: float) -> void:
 
 # ---------- отрисовка ----------
 func draw_under(x0: float, x1: float) -> void:
+	draw_jets()
 	if g.up("aura") > 0:
 		var r := aura_r()
 		var hot := FIRE if arms.evolved("aura") else Color("#ffb347")

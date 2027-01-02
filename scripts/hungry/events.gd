@@ -34,7 +34,7 @@ func step(dt: float) -> void:
 
 func close() -> void:
 	cur = {}
-	next_t = g.clock + (randf_range(5, 9) if g.boss.on else randf_range(24, 34))
+	next_t = g.clock + (randf_range(3, 6) if g.lands.on("depot") else randf_range(5, 9) if g.boss.on else randf_range(24, 34))
 
 func start(k: String) -> void:
 	var info: Dictionary = Tune.EVENTS[k]

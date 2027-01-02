@@ -57,7 +57,21 @@ func run() -> void:
 
 	# ---------- магнит ----------
 	fresh()
-	check(game.ore.radius() == 0.0, "без Магнита руда не тянется")
+	var near: float = game.ore.radius() - game.ore.grab_r()
+	check(near > 5.0 and near < 30.0, "без Магнита автосбор на один кристалл: %.0f" % near)
+	game.deep.gems = []
+	for k in ["ore", "heart", "core", "cocoon"]:
+		game.deep.gems.append({"p": game.pos + Vector2(0, game.ore.grab_r() + 50), "k": k, "cave": {}, "vein": true})
+	var spot: Vector2 = game.deep.gems[0].p
+	game.ore.rush = 2.0
+	game.deep.step(0.05)
+	check(game.deep.gems.all(func(q): return q.p == spot), "Большой магнит не трогает ни самородки, ни коконы")
+	game.ore.rush = 0.0
+	game.perks.lode = 1
+	game.deep.step(0.05)
+	check(game.deep.gems.size() == 4 and game.deep.gems.all(func(q): return q.p != spot and q.p == game.deep.gems[0].p), "Магнит тянет всё одинаково")
+	game.perks.erase("lode")
+	game.deep.gems = []
 	var far := piece(game.pos + Vector2(0, game.ore.grab_r() + 60))
 	game.ore.step(0.1)
 	check(far.p.distance_to(game.pos) > game.ore.grab_r() + 59, "лежит и ждёт")
@@ -117,9 +131,17 @@ func run() -> void:
 	check(game.town == 1 and game.level == 1 and game.mass < 1.0, "Порт начинается с первого уровня")
 	check(game.map.hp == Kit.TOWNS[1].hp and game.map.gate.k == "boss" and game.wrath.anger < 1.0, "и под такого червя")
 	check(Tune.CITIES[1].hp == 2.0, "прежние числа не тронуты")
-	game.level = 29
-	game.learn(game.need() * 1.6)
-	check(game.level == 30 and game.open(2) and not game.open(3), "30 уровень в Порту открывает Квартал")
+	game.level = 60
+	game.finish()
+	check(not game.open(2), "уровнем Квартал не открыть")
+	for t in range(1, 4):
+		fresh(t)
+		game.boss.wake(game.pos.x + 900)
+		game.boss.die()
+		game.step(0.016)
+		for i in 240:
+			if game.running: game.step(1.0 / 60.0)
+		check(game.won_now and game.open(t + 1) and (t == 3 or not game.open(t + 2)) and game.news == Tune.CITIES[t + 1].n, "%s: убит %s, открыт только следующий город" % [Kit.TOWNS[t].short, game.boss.title()])
 	game.save.town = 0
 	check(game.goal_town() == 0, "можно вернуться в Окраину")
 	fresh(4)
@@ -127,6 +149,6 @@ func run() -> void:
 	game.step(0.016)
 	check(game.boss.on, "в Столице Царь-червь выходит сам")
 	game.finish()
-	check(game.hud.town_box.get_child_count() == 5 and game.hud.go.text.contains("→"), "в логове города и понятная кнопка: " + game.hud.go.text)
+	check(game.hud.nest.town_box.get_child_count() == 5 and game.hud.nest.go.text.contains("→"), "в логове города и понятная кнопка: " + game.hud.nest.go.text)
 	print("Готово, ошибок: %d" % bad)
 	quit(bad)

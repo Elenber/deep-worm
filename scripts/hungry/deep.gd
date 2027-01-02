@@ -131,12 +131,9 @@ func step(dt: float) -> void:
 		if q.k == "node" and q.cave.left > 0:
 			continue
 		# рядом с пастью добыча летит сама: иначе вокруг неё можно кружить вечно
-		var pull: float = 4.5 if g.fuse.on("magnet") and q.k in ["ore", "heart"] else g.arms.pull()
-		if not g.classic and q.k == "ore":   # самородок — та же руда
-			if g.ore.rush > 0:
-				q.p = q.p.move_toward(g.pos, 2600.0 * dt)
-			elif q.p.distance_to(g.pos) < g.ore.radius():
-				q.p = q.p.move_toward(g.pos, 320.0 * dt)
+		var pull: float = 4.5 if g.fuse.on("magnet") and q.k in ["ore", "heart"] else 1.0
+		if not g.classic:
+			q.p = g.ore.lure(q.p, dt)
 		elif q.p.distance_to(g.pos) < 130.0 * scale() * pull + g.bite_r():
 			q.p = q.p.move_toward(g.pos, 420.0 * dt * (2.0 if pull > 1.0 else 1.0))
 		if q.p.distance_to(g.pos) < g.bite_r() + 16 * scale():
@@ -199,8 +196,7 @@ func take(q: Dictionary) -> void:
 			else:
 				g.learn(g.need() * g.Kit.NUM.cocoon)
 				gave = "кокон: много опыта"
-	if g.ore.rush <= 0 or q.k != "ore":
-		g.say(q.p + Vector2(0, -30), gave, tint(q.k), q.k in ["core", "cocoon"])
+	g.say(q.p + Vector2(0, -30), gave, tint(q.k), q.k in ["core", "cocoon"])
 	g.burst(q.p, 14, tint(q.k), 260, true)
 	g.rings.append({"p": q.p, "l": 0.8, "r": 70.0 * scale()})
 	g.snd.play("unlock" if q.k == "cocoon" else "install", 0.0, 1.3)

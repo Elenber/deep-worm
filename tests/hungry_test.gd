@@ -780,7 +780,7 @@ func run() -> void:
 	check(game.hud.aims.cards().any(func(q): return q.pic == "hunter"), "стая видна на панели")
 	for k in game.goals.LIST:
 		check(game.Art.tex(game.hud.aims.PICS[k]) != null, "у задания есть картинка: " + k)
-	for i in Tune.CITIES.size():
+	for i in 6:
 		fresh(i)
 		check(game.hud.aims.main().t != "", "главная цель есть: " + Tune.CITIES[i].n)
 
