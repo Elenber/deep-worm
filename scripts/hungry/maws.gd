@@ -1,100 +1,180 @@
 extends RefCounted
-## Линия пасти: растёт отдельно от оружия и мест не занимает.
-## 5 уровень — улучшение своей пасти, 10 — вторая пасть на хвост от любого открытого червяка,
-## 15 — улучшение второй (или ещё одно своей), 25 — пасти срастаются. Данные — в kit.gd.
+## Пасть растёт от еды, отдельно от уровней и оружия. Съеденное пастью копит сытость; набралась —
+## начинается Обжорство: несколько секунд пасть раздута, и чем в это время питаешься, тем она и становится.
+## Порядок: своя пасть, вторая на хвосте (когда открыт ещё один червяк), её улучшение, срастание. Данные — в kit.gd.
 
 const Kit := preload("res://scripts/hungry/kit.gd")
+const INK := Color("#191b32")
+const PINK := Color("#ffb3d1")
+const GOLD := Color("#ffd58a")
+const SAY := {"home": "дома", "folk": "люди", "foe": "враги"}
 
 var g
-var done := 0            # сколько ступеней уже пройдено
 var tail := ""           # чья пасть на хвосте
 var ups := {}            # взятые улучшения: "head_gulp", "tail_wide"
 var fused := ""          # каким свойством срослись пасти
+var chewing := false     # прямо сейчас кусает пасть, а не оружие
+var full := 0.0          # сытость
+var feasts := 0          # сколько Обжорств прошло
+var ready := false       # сытость полна, ждём первого укуса
+var left := 0.0          # сколько секунд Обжорства осталось
+var choice: Array = []   # из чего выбираем: одно или два
+var taste := {}          # что съедено за это Обжорство
+var diet := {}           # и за весь заход: решает ничью
 var cd := 0.0
 var bite_cd := 0.0
-var dug := 0.0           # сколько ещё червь вязнет под домом
 
 func _init(game) -> void:
 	g = game
 
 func reset() -> void:
-	done = 0
 	tail = ""
 	ups = {}
 	fused = ""
+	chewing = false
+	full = 0.0
+	feasts = 0
+	ready = false
+	left = 0.0
+	choice = []
+	taste = {}
+	diet = {}
 	cd = 0.0
 	bite_cd = 0.0
 
 func worms() -> Array:
 	return Kit.WORMS.keys().filter(func(w): return g.arms.unlocked(w))
 
-# ---------- выбор ----------
-## Что предложить сейчас; пусто — ничего. Ступень, где выбирать не из чего, проходит сама.
-func offer() -> Array:
-	while done < Kit.MAW_AT.size() and g.pick_level() >= Kit.MAW_AT[done]:
-		var out: Array = cards()
-		if not out.is_empty():
-			return out.map(func(k): return "maw_" + k)
-		done += 1
-	return []
-
-func cards() -> Array:
-	match done:
-		0: return left("head")
-		1:
-			var all := worms()
-			if all.size() < 2:
-				g.hud.flash("Вторая пасть закрыта: нужен ещё один червяк", Color("#ffd58a"))
-				return []
-			return all.map(func(w): return "tail_" + w)
-		2: return left("tail" if tail != "" else "head")
-		3: return ["fuse_" + blend()] if tail != "" else []
-	return []
-
 func owner(place: String) -> String:
 	return g.worm if place == "head" else tail
 
-func left(place: String) -> Array:
-	return Kit.MAWS[owner(place)].keys().filter(func(k): return not ups.has(place + "_" + k))
+func has(place: String, k: String) -> bool:
+	return ups.has(place + "_" + k)
+
+func missing(place: String) -> Array:
+	return Kit.MAWS[owner(place)].keys().filter(func(k): return not has(place, k))
+
+# ---------- сытость ----------
+## Съедено пастью. Виды еды весят по-разному: домов много, людей мало.
+func ate(kind: String) -> void:
+	if g.classic or not chewing:
+		return
+	var n: float = Kit.FOOD[kind]
+	diet[kind] = diet.get(kind, 0.0) + n
+	if left > 0:
+		taste[kind] = taste.get(kind, 0.0) + n
+		return
+	if ready:
+		if not g.boss.on and not g.agony.on:   # при Матке и в агонии не до того
+			begin()
+			taste[kind] = n
+	elif not options().is_empty():
+		full += n
+
+func need() -> float:
+	return Kit.FEAST.need[mini(feasts, Kit.FEAST.need.size() - 1)]
+
+func feasting() -> bool:
+	return left > 0
+
+## Что вырастет в следующий раз; пусто — пасть выросла целиком.
+func options() -> Array:
+	var own := missing("head")
+	if own.size() == Kit.MAWS[g.worm].size():
+		return own
+	if tail == "":
+		if worms().size() > 1:
+			return worms().map(func(w): return "tail_" + w)
+		return own   # второго червяка нет: растёт своя
+	if missing("tail").size() == Kit.MAWS[tail].size():
+		return missing("tail")
+	return ["fuse_" + blend()] if fused == "" else []
 
 func blend() -> String:
 	return "twin" if tail == g.worm and tail == "gulper" else "sink" if tail == g.worm else "vacuum"
 
-## Карточка: {n, d, art, head}.
+## Карточка варианта: {n, d, art, food}.
 func card(k: String) -> Dictionary:
 	if k.begins_with("tail_"):
 		var w: Dictionary = Kit.WORMS[k.trim_prefix("tail_")]
-		return {"n": "Пасть на хвост: " + w.n, "d": w.tail, "art": w.head}
+		return {"n": w.n + " на хвосте", "d": w.tail, "art": w.head, "food": w.food}
 	if k.begins_with("fuse_"):
-		var u: Dictionary = Kit.FUSED[k.trim_prefix("fuse_")]
-		return {"n": u.n, "d": u.d, "art": u.art}
+		return Kit.FUSED[k.trim_prefix("fuse_")]
 	for w in Kit.MAWS:
 		if Kit.MAWS[w].has(k):
 			return Kit.MAWS[w][k]
 	return {}
 
-func title() -> String:
-	return ["Твоя пасть растёт: одно из двух", "На хвосте прорезалась вторая пасть", "Вторая пасть растёт: одно из двух" if tail != "" else "Твоя пасть растёт ещё", "Пасти срослись!"][done]
+func begin() -> void:
+	ready = false
+	left = Kit.FEAST.sec
+	taste = {}
+	g.hud.flash("ОБЖОРСТВО!", PINK)
+	g.rings.append({"p": g.pos, "l": 1.2, "r": 240.0})
+	g.shake = 10
+	g.snd.play("grow")
+	g.rec.note("feast", {"of": choice})
 
-func take(k: String) -> void:
-	k = k.trim_prefix("maw_")
+## Агония перебивает: Обжорство начнётся заново, когда всё успокоится.
+func hold() -> void:
+	if left > 0:
+		left = 0.0
+		ready = true
+
+## Сколько набрал вариант: съеденное, умноженное на его вкус.
+func score(k: String, eaten: Dictionary) -> float:
+	var out := 0.0
+	var food: Dictionary = card(k).get("food", {})
+	for f in food:
+		out += eaten.get(f, 0.0) * food[f]
+	return out
+
+## Кто побеждает сейчас. Ничью решает то, что ел весь заход.
+func leader() -> String:
+	if choice.size() < 2:
+		return choice[0]
+	var a := score(choice[0], taste)
+	var b := score(choice[1], taste)
+	if is_equal_approx(a, b):
+		a = score(choice[0], diet)
+		b = score(choice[1], diet)
+	return choice[0] if a >= b else choice[1]
+
+func finish() -> void:
+	var k := leader()
 	if k.begins_with("tail_"):
 		tail = k.trim_prefix("tail_")
 	elif k.begins_with("fuse_"):
 		fused = k.trim_prefix("fuse_")
 	else:
-		ups[("tail_" if done == 2 and tail != "" else "head_") + k] = true
-	done += 1
-	g.rec.note("maw", {"k": k})
-	g.hud.flash(card(k).n + "!", Color("#ffd58a"))
-	g.rings.append({"p": g.pos, "l": 1.0, "r": 260.0})
-	g.shake = 10
-	g.snd.play("grow")
+		ups[("head_" if missing("head").has(k) and (tail == "" or missing("head").size() == Kit.MAWS[g.worm].size()) else "tail_") + k] = true
+	left = 0.0
+	full = 0.0
+	feasts += 1
+	g.rec.note("maw", {"k": k, "taste": taste})
+	g.hud.flash("Пасть выросла: %s!" % card(k).n, GOLD)
+	for r in [180.0, 300.0]:
+		g.rings.append({"p": g.pos, "l": 1.2, "r": r})
+	g.burst(g.pos, 24, PINK, 380)
+	g.shake = 12
+	g.snd.play("unlock")
+	g.snd.play("bigboom")
 
-func has(place: String, k: String) -> bool:
-	return ups.has(place + "_" + k)
+## Подсказка внизу экрана: что есть и что из этого выйдет.
+func hint() -> String:
+	if not ready and left <= 0:
+		return ""
+	var bits: Array = choice.map(func(k): return "%s → %s" % [", ".join(card(k).get("food", {}).keys().map(func(f): return SAY[f])), card(k).n] if card(k).has("food") and choice.size() > 1 else card(k).n + ": " + card(k).d)
+	return ("Ты сыт! Укуси, и начнётся Обжорство. " if ready else "Обжорство! ") + "   ·   ".join(bits)
 
 # ---------- поправки к укусу ----------
+func reach() -> float:
+	return Kit.FEAST.wide if left > 0 else 1.0
+
+## Голова на вид раздувается плавно и сдувается в последние полсекунды.
+func swell() -> float:
+	return 1.0 + (Kit.FEAST.wide - 1.0) * clampf(minf(left, Kit.FEAST.sec - left + 0.1) * 3.0, 0, 1)
+
 func bite_k(place: String) -> float:
 	return 1.5 if has(place, "mill") else 1.0
 
@@ -111,8 +191,22 @@ func speed() -> float:
 
 # ---------- каждый кадр ----------
 func step(dt: float) -> void:
-	if g.classic or g.segs.is_empty():
+	if g.classic or g.segs.is_empty() or g.map.has("calm"):
 		return
+	if left > 0:
+		left -= dt
+		if left <= 0:
+			finish()
+	elif not ready and full >= need() and not g.boss.on and not g.agony.on and g.moving <= 0:
+		choice = options()
+		if not choice.is_empty():
+			ready = true
+			g.snd.play("alarm", 300.0, 1.4)
+	chewing = true
+	chew(dt)
+	chewing = false
+
+func chew(dt: float) -> void:
 	cd -= dt
 	bite_cd -= dt
 	if cd <= 0:
@@ -140,7 +234,7 @@ func dig(at: Vector2, place: String) -> void:
 	var s: float = sqrt(g.size())
 	if at.y < line or at.y > line + 95 * s:
 		return
-	var wide: float = 1.9 if has(place, "wide") else 1.0
+	var wide: float = (1.9 if has(place, "wide") else 1.0) * reach()
 	var res: Vector2i = g.city.bite(Vector2(at.x, line - 10), 32 * s * wide, g.power() * (1.3 if place == "head" else 0.8), 1.0, 0.08)
 	if res.x == 0:
 		return
@@ -167,6 +261,7 @@ func inhale(at: Vector2) -> void:
 		if p.distance_to(at) < far:
 			g.folk.remove_at(i)
 			g.tally.folk += 1
+			ate("folk")
 			g.swallow(p, 2.0 if f.car else 1.0, f.c)
 			n += 1
 			if n >= 2:
@@ -177,3 +272,44 @@ func inhale(at: Vector2) -> void:
 				f.p = f.p.move_toward(at, 22.0)
 			else:
 				f.p.x = move_toward(f.p.x, at.x, 20.0)
+
+# ---------- отрисовка ----------
+## Обжорство у головы: кольцо времени, по бокам два варианта, между ними — кто перевешивает.
+func draw() -> void:
+	if left <= 0 and not ready:
+		return
+	var z: float = 1.0 / g.cam.zoom.x
+	var r: float = 46.0 * g.size() + 10.0 * z
+	if ready:
+		g.draw_arc(g.pos, r, 0, TAU, 56, Color(PINK, 0.45 + 0.35 * sin(g.now * 8)), 5.0 * z)
+		return
+	g.draw_circle(g.pos, g.bite_r(), Color(PINK, 0.14 + 0.06 * sin(g.now * 14)))
+	g.draw_arc(g.pos, r, 0, TAU, 56, Color(INK, 0.7), 10.0 * z)
+	g.draw_arc(g.pos, r, -PI / 2, -PI / 2 + TAU * left / Kit.FEAST.sec, 56, PINK, 6.0 * z)
+	var top: Vector2 = g.pos + Vector2(0, -r - 44.0 * z)
+	var win := leader()
+	for i in choice.size():
+		var side: float = 0.0 if choice.size() == 1 else -1.0 if i == 0 else 1.0
+		var on: bool = choice[i] == win
+		var at: Vector2 = top + Vector2(side * 88.0 * z, 0)
+		var u := card(choice[i])
+		g.draw_circle(at, (31.0 if on else 25.0) * z, INK)
+		g.draw_arc(at, (30.0 if on else 24.0) * z, 0, TAU, 32, GOLD if on else Color(PINK, 0.5), (4.0 if on else 2.0) * z)
+		g.part(u.art, at, (42.0 if on else 32.0) * z, 0.0, false, Color.WHITE if on else Color(0.65, 0.65, 0.75))
+		if choice.size() > 1:
+			word(at + Vector2(0, -38.0 * z), ", ".join(u.food.keys().map(func(f): return SAY[f])), 17, GOLD if on else PINK, z)
+	if choice.size() > 1:
+		var a := score(choice[0], taste)
+		var b := score(choice[1], taste)
+		var k := 0.5 if a + b <= 0 else a / (a + b)
+		var box := Rect2(top + Vector2(-46, -6) * z, Vector2(92, 12) * z)
+		g.draw_rect(box.grow(3.0 * z), INK)
+		g.draw_rect(Rect2(box.position, Vector2(box.size.x * k, box.size.y)), GOLD if win == choice[0] else Color(PINK, 0.6))
+		g.draw_rect(Rect2(box.position + Vector2(box.size.x * k, 0), Vector2(box.size.x * (1.0 - k), box.size.y)), GOLD if win == choice[1] else Color(PINK, 0.6))
+		g.draw_line(box.position + Vector2(box.size.x * k, -2 * z), box.position + Vector2(box.size.x * k, box.size.y + 2 * z), INK, 3.0 * z)
+
+func word(at: Vector2, t: String, sz: int, col: Color, z: float) -> void:
+	g.draw_set_transform(at, 0, Vector2(z, z))
+	g.draw_string_outline(g.font, Vector2(-100, 0), t, HORIZONTAL_ALIGNMENT_CENTER, 200, sz, 7, INK)
+	g.draw_string(g.font, Vector2(-100, 0), t, HORIZONTAL_ALIGNMENT_CENTER, 200, sz, col)
+	g.draw_set_transform(Vector2.ZERO)

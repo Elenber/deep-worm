@@ -318,6 +318,7 @@ func harm(h: Dictionary, dmg: float) -> void:
 		hunters.erase(h)
 		g.killed += 1
 		g.agony.ate(2)
+		g.maws.ate("foe")
 		g.learn(Tune.HUNTER.food * g.num("kill", 0.0))
 		g.swallow(h.p, Tune.HUNTER.food, RED, Tune.FOE_MEAL)
 		g.say(h.p + Vector2(0, -24), "червяк съеден", Color("#a6ed91"))

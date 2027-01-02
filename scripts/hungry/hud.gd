@@ -327,9 +327,6 @@ func show_choice() -> void:
 ## Новый уровень в большом городе: оружие и хлам. На карточке сразу видно, с чем предмет складывается.
 func show_kit() -> void:
 	var arms = g.arms
-	if g.offer[0].begins_with("maw_"):
-		show_maw()
-		return
 	var ripe: bool = g.offer[0].begins_with("evo_")
 	choice_t = 0.9 if ripe else 0.45
 	choice_title.text = "ЭВОЛЮЦИЯ! Вожак съеден" if ripe else "Добыча вожака: вырастет сразу на %d ранга" % Tune.CHAMP.ranks if g.prize > 0 else "Уровень %d · оружие %d из %d · хлам %d из %d" % [g.pick_level(), arms.weapons().size(), Kit.SLOTS, arms.junk().size(), Kit.SLOTS]
@@ -366,27 +363,6 @@ func show_kit() -> void:
 			choice_row.add_child(b)
 	reroll.visible = g.swaps > 0 and not ripe
 	reroll.text = "Другие три (R): осталось %d" % g.swaps
-
-## Пасть: отдельная линия, обычный выбор уровня после неё остаётся.
-func show_maw() -> void:
-	choice_t = 0.9
-	choice_title.text = g.maws.title()
-	for i in g.offer.size():
-		var u: Dictionary = g.maws.card(g.offer[i].trim_prefix("maw_"))
-		var b := button("", 16)
-		b.custom_minimum_size = Vector2(320, 330)
-		b.focus_mode = Control.FOCUS_NONE
-		b.add_theme_stylebox_override("normal", style(Color("#43305a"), Color("#ffb3d1")))
-		b.pressed.connect(func(): if choice_t <= 0: g.take(i))
-		var v := column(b)
-		v.add_child(text("пасть", 13, Color("#ffb3d1")))
-		v.add_child(picture(u.art, 110))
-		v.add_child(text(u.n, 22, INK))
-		v.add_child(plain(u.d, 17))
-		v.add_child(text("сверх обычного выбора", 14, DIM))
-		v.add_child(text(str(i + 1), 15, DIM))
-		choice_row.add_child(b)
-	reroll.visible = false
 
 func capital(t: String) -> String:
 	return t[0].to_upper() + t.substr(1)
@@ -611,6 +587,8 @@ func tick(dt: float) -> void:
 		pass
 	elif g.lesson.on:
 		tip.text = g.lesson.text() if g.moving <= 0 else ""
+	elif g.maws.hint() != "":
+		tip.text = g.maws.hint()
 	elif g.bonus.note_t > 0:
 		tip.text = g.bonus.note
 	elif g.bonus.can_call():
@@ -823,8 +801,15 @@ func draw_kit() -> void:
 
 	draw_maws()
 
-## Под местами — пасти: своя и на хвосте, точки — улучшения.
+## Под местами — пасти: своя и на хвосте, точки — улучшения. Ниже сытость: полна — начнётся Обжорство.
 func draw_maws() -> void:
+	if not g.maws.options().is_empty():
+		var at := Vector2(22, 58 + Kit.SLOTS * 36 + 44)
+		var k: float = 1.0 if g.maws.ready or g.maws.feasting() else clampf(g.maws.full / g.maws.need(), 0, 1)
+		bar.draw_rect(Rect2(at - Vector2(2, 2), Vector2(92, 12)), BG)
+		bar.draw_rect(Rect2(at, Vector2(88, 8)), EDGE)
+		bar.draw_rect(Rect2(at, Vector2(88 * k, 8)), Color("#ffb3d1").lerp(Color("#ffd58a"), 0.5 + 0.5 * sin(g.now * 8)) if k >= 1.0 else Color("#ffb3d1"))
+		put("сытость", at.x, at.y + 23, 88, 12, Color("#ffb3d1"))
 	for i in 2:
 		var place: String = ["head", "tail"][i]
 		var who: String = g.maws.owner(place)

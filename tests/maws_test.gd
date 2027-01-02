@@ -2,8 +2,20 @@ extends "res://tests/arms_test.gd"
 ## Проверка пасти, Бура, узлов и реликвий.
 ## godot --headless --path . -s tests/maws_test.gd
 
-func pick(k: String) -> void:
-	game.take(game.offer.find(k))
+## Наесться и провести Обжорство на этой еде.
+func feast(food: String) -> void:
+	sate()
+	eat(food, 40)
+	game.maws.step(Kit.FEAST.sec + 0.1)
+
+func sate() -> void:
+	game.maws.full = game.maws.need()
+	game.maws.step(0.001)
+
+func eat(food: String, n: int) -> void:
+	game.maws.chewing = true
+	for i in n: game.maws.ate(food)
+	game.maws.chewing = false
 
 func run() -> void:
 	await process_frame
@@ -13,26 +25,67 @@ func run() -> void:
 	game.boost_override = false
 	game.aim_override = Vector2(9000, 900)
 
-	# ---------- пасть без второго червяка ----------
+	# ---------- сытость ----------
 	fresh({"thorn": 1})
-	game.level = 5; game.picks = 1
-	game.ask()
-	check(game.offer == ["maw_gulp", "maw_mill"], "5 уровень: улучшение пасти")
-	pick("maw_mill")
-	check(game.picks == 1 and game.maws.has("head", "mill") and game.maws.bite_k("head") == 1.5, "пасть выросла, обычный выбор остался")
-	game.ask()
-	check(not game.offer[0].begins_with("maw_"), "следом обычные карточки")
-	game.choosing = false
-	game.level = 10
+	game.level = 30; game.picks = 1
 	game.make_offer()
-	check(not game.offer[0].begins_with("maw_") and game.maws.done == 2, "10 уровень: второго червяка нет, ступень пропущена")
-	game.level = 15
-	game.ask()
-	check(game.offer == ["maw_gulp"], "15 уровень: второе улучшение своей пасти")
-	pick("maw_gulp")
-	game.level = 25
-	game.make_offer()
-	check(game.maws.fused == "" and not game.offer[0].begins_with("maw_"), "срастаться не с чем")
+	check(game.offer.all(func(k): return Kit.WEAPONS.has(k) or Kit.JUNK.has(k)), "на уровнях только оружие и хлам")
+	game.picks = 0
+	game.maws.ate("home")
+	check(game.maws.full == 0.0, "оружие сытости не даёт")
+	eat("home", 3); eat("folk", 1); eat("foe", 1)
+	check(game.maws.full == 14.0, "этаж 1, человек 8, враг 3")
+	var col0: Dictionary = game.city.cols.filter(func(c): return c.list.size() > 2)[0]
+	game.maws.full = 0.0
+	game.pos = Vector2(col0.x, col0.list[1].y - 10)
+	game.eat(0.016)
+	check(game.maws.full > 0.0, "укус дома сытит")
+	check(not game.maws.ready and game.maws.hint() == "", "пока не наелся — тихо")
+
+	# ---------- Обжорство ----------
+	fresh({"thorn": 1})
+	sate()
+	check(game.maws.ready and not game.maws.feasting() and game.maws.choice == ["gulp", "mill"], "сыт: ждём первого укуса")
+	check(game.maws.hint().contains("люди → Вдох"), "подсказка: " + game.maws.hint())
+	var narrow: float = game.bite_r()
+	eat("home", 1)
+	check(game.maws.feasting() and game.bite_r() > narrow * 1.4, "укусил — пасть раздулась")
+	game.picks = 1
+	game._process(0.016)
+	check(not game.choosing, "карточки уровня ждут конца Обжорства")
+	game.picks = 0
+	eat("home", 3)
+	check(game.maws.leader() == "mill", "дома перевешивают")
+	eat("folk", 2)
+	check(game.maws.leader() == "gulp", "двое людей перевесили четыре этажа")
+	eat("home", 20)
+	game.maws.step(Kit.FEAST.sec)
+	check(game.maws.has("head", "mill") and not game.maws.feasting() and game.maws.full == 0.0 and not game.choosing, "выросли Жернова, игра не вставала")
+	check(game.maws.bite_k("head") == 1.5 and is_equal_approx(game.bite_r(), narrow), "пасть сильнее и снова обычной ширины")
+	check(game.maws.need() == Kit.FEAST.need[1], "дальше нужно больше")
+	feast("home")
+	check(game.maws.has("head", "gulp") and game.maws.options().is_empty(), "второго червяка нет: выросло и второе, больше нечему")
+	eat("home", 50)
+	check(game.maws.full == 0.0, "пасть выросла целиком — сытость не копится")
+	fresh({"thorn": 1})
+	game.maws.diet = {"folk": 80.0, "home": 10.0}
+	sate()
+	eat("foe", 1)
+	game.maws.step(Kit.FEAST.sec + 0.1)
+	check(game.maws.has("head", "gulp"), "ничью решает то, что ел весь заход")
+	fresh({"thorn": 1})
+	sate()
+	game.boss.on = true
+	eat("home", 1)
+	check(not game.maws.feasting() and game.maws.ready, "при Матке Обжорство ждёт")
+	game.boss.on = false
+	eat("home", 1)
+	game.safe = 0.0
+	game.wound(99999.0, game.pos, "проверка")
+	check(game.agony.on and not game.maws.feasting() and game.maws.ready, "Агония перебивает, сытость не пропадает")
+	game.agony.win()
+	game.hp = game.hp_max()
+
 	fresh()
 	game.maws.ups = {"head_gulp": true}
 	crawl(20, 200)
@@ -68,24 +121,24 @@ func run() -> void:
 	# ---------- вторая пасть ----------
 	game.save.worm = "gulper"
 	fresh({"thorn": 1})
-	game.level = 10; game.picks = 1
-	game.ask(); pick("maw_gulp")
-	game.ask()
-	check(game.offer == ["maw_tail_gulper", "maw_tail_drill"], "10 уровень: вторая пасть от любого червяка: %s" % [game.offer])
-	pick("maw_tail_drill")
+	feast("folk")
+	check(game.maws.has("head", "gulp"), "первое Обжорство: своя пасть")
+	sate()
+	check(game.maws.choice == ["tail_gulper", "tail_drill"], "второе: пасть на хвост")
+	eat("foe", 6); eat("home", 20); eat("folk", 2)
+	check(game.maws.leader() == "tail_drill", "шесть врагов перевешивают двор")
+	game.maws.step(Kit.FEAST.sec + 0.1)
 	check(game.maws.tail == "drill", "на хвосте Бур")
 	var h := hunter(game.segs[-1])
 	steps(20)
 	check(h.hp < 1000.0, "хвост кусает")
-	game.level = 15
-	game.ask()
-	check(game.offer == ["maw_wide", "maw_fang"], "15 уровень: улучшение хвоста")
-	pick("maw_fang")
-	check(game.maws.has("tail", "fang") and not game.maws.has("head", "fang") and game.maws.prey_k("tail") > 3.0, "растёт именно хвост")
-	game.level = 25
-	game.ask()
-	check(game.offer == ["maw_fuse_vacuum"], "25 уровень: пасти срастаются")
-	pick("maw_fuse_vacuum")
+	feast("foe")
+	check(game.maws.has("tail", "fang") and not game.maws.has("head", "fang") and game.maws.prey_k("tail") > 3.0, "третье: растёт именно хвост")
+	sate()
+	check(game.maws.choice == ["fuse_vacuum"], "четвёртое: срастание без выбора")
+	eat("home", 1)
+	game.maws.step(Kit.FEAST.sec + 0.1)
+	check(game.maws.fused == "vacuum" and game.maws.options().is_empty(), "пасти срослись")
 	crawl(150, 30)
 	for i in 4: game.add_folk(game.pos.x + 60, false)
 	crawl(150, 15)
@@ -93,6 +146,10 @@ func run() -> void:
 	fresh()
 	game.maws.tail = "gulper"
 	check(game.maws.blend() == "twin", "две пасти Живоглота — Двуглавый")
+	game.maws.ups = {"head_gulp": true}
+	feast("folk")
+	check(game.maws.has("tail", "gulp") and not game.maws.has("head", "mill"), "одинаковые пасти: улучшение ушло хвосту")
+	fresh()
 	check(not game.maws.ups.has("head_gulp"), "в новом заходе пасть снова простая")
 
 	# ---------- узлы ----------

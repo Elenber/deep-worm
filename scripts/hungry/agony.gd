@@ -35,6 +35,7 @@ func begin() -> bool:
 	got = 0
 	need = clampi(roundi(pace * Kit.AGONY.sec * Kit.AGONY.part), Kit.AGONY.least, Kit.AGONY.most)
 	g.hp = 0.0
+	g.maws.hold()
 	g.slow = 0.6
 	g.shake = 18
 	g.safe = 0.8

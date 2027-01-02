@@ -284,6 +284,7 @@ func gather(touch: Callable, more := 1.0) -> void:
 		if touch.call(at, 8.0):
 			g.folk.remove_at(i)
 			g.tally.folk += 1
+			g.maws.ate("folk")
 			g.swallow(at, (2.0 if f.car else 1.0) * more, f.c)
 
 # ---------- Шипы ----------

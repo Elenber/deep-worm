@@ -309,9 +309,7 @@ func slots() -> int:
 
 func make_offer() -> void:
 	if not classic:
-		offer = maws.offer()
-		if offer.is_empty():
-			offer = arms.offer()
+		offer = arms.offer()
 		return
 	offer = form.offer(level - picks + 1)
 	if not offer.is_empty():
@@ -369,10 +367,7 @@ func take(i: int) -> void:
 		hud.show_choice()
 		begin(int(k.trim_prefix("city")))
 		return
-	if not classic and k.begins_with("maw_"):   # пасть растёт сверх обычного выбора
-		maws.take(k)
-		picks += 1
-	elif not classic:
+	if not classic:
 		arms.take(k)
 	elif form_offer():
 		form.take(k)
@@ -428,7 +423,7 @@ func size() -> float:
 	return 1.0 + Tune.BIG * (1.0 - exp(-mass / Tune.GROW))
 
 func bite_r() -> float:
-	return 24.0 * size() * (1.0 + 0.15 * up("maw")) * form.reach() * arms.reach()
+	return 24.0 * size() * (1.0 + 0.15 * up("maw")) * form.reach() * arms.reach() * maws.reach()
 
 func power() -> float:
 	return Tune.POWER[stage] * (1.0 + 0.5 * up("jaws")) * (1.33 if rage > 0 else 1.0) * (1.5 if heat > 0 else 1.0) * (1.0 + 0.03 * den("bite")) * (1.0 + Tune.LEVEL_BITE * level) * form.strength() * arms.force()
@@ -862,7 +857,7 @@ func _process(dt: float) -> void:
 	now += dt
 	rec.frame(dt)
 	dt = minf(dt, 1.0 / 30.0)
-	if running and picks > 0 and not choosing and not resting and not paused and moving <= 0 and not agony.on:
+	if running and picks > 0 and not choosing and not resting and not paused and moving <= 0 and not agony.on and not maws.feasting():
 		ask()
 	if running and not paused and not choosing and not resting:
 		var k := 1.0
@@ -1125,6 +1120,11 @@ func place_body() -> void:
 
 # ---------- еда ----------
 func eat(dt: float) -> void:
+	maws.chewing = true   # всё, что ниже, съедено пастью и даёт сытость
+	gnaw(dt)
+	maws.chewing = false
+
+func gnaw(dt: float) -> void:
 	var r := bite_r()
 	var jaw := power() * maws.bite_k("head")
 	var res: Vector2i = city.bite(pos + Vector2.from_angle(ang) * 8 * size(), r, jaw, 1.0, 0.15)
@@ -1145,6 +1145,7 @@ func eat(dt: float) -> void:
 		if absf(f.x - pos.x) < reach + 8 and absf(stand_at(f.x) - 8 - pos.y) < reach + 10:
 			folk.remove_at(i)
 			tally.folk += 1
+			maws.ate("folk")
 			swallow(Vector2(f.x, stand_at(f.x) - 8), 2.0 if f.car else 1.0, f.c)
 	if up("tail") and segs.size() > 0:
 		var end: Vector2 = segs[-1]
@@ -1244,6 +1245,7 @@ func end_combo() -> void:
 func ate_block(x: float, y: float, kind: int, part: float) -> void:
 	var info: Dictionary = Tune.BLOCKS[kind]
 	form.ate_floor()
+	maws.ate("home")
 	rec.floor_gone(kind)
 	tally.floors += 1
 	lesson.did("dive")
@@ -1300,6 +1302,7 @@ func hurt(f: Dictionary, d: float) -> void:
 		foes.erase(f)
 		lesson.did(f.k)
 		agony.ate(2)
+		maws.ate("foe")
 		learn(Tune.FOES[f.k].food * num("kill", 0.0))
 		if f.has("champ"):
 			wrath.champ_done(f)
@@ -1745,9 +1748,10 @@ func draw_worm() -> void:
 		else:
 			part(seg_art(i), p, 43 * s, a, false, heat_of(i, Color.WHITE), flip, 23 * s)
 	var bob := 1.0 + 0.06 * sin(now * 26) if running and combo > 0 else 1.0
-	part(form.head() if classic else Kit.WORMS[worm].head, pos + Vector2.from_angle(ang) * 6 * s, 62 * s * bob, ang, false, heat_of(-1, Color(1.0, 0.7, 0.8) if safe > 0.1 or rage > 0 else Color(1.5, 1.15, 0.7) if heat > 0 else Color.WHITE), Vector2(1, -1.0 if cos(ang) < 0 else 1.0))
+	part(form.head() if classic else Kit.WORMS[worm].head, pos + Vector2.from_angle(ang) * 6 * s, 62 * s * bob * maws.swell(), ang, false, heat_of(-1, Color(1.0, 0.7, 0.8) if safe > 0.1 or rage > 0 else Color(1.5, 1.15, 0.7) if heat > 0 else Color.WHITE), Vector2(1, -1.0 if cos(ang) < 0 else 1.0))
 	if running:
 		form.draw_marks()
+		maws.draw()
 		if agony.on:
 			agony.draw()
 		elif low() and not classic:

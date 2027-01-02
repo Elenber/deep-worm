@@ -300,6 +300,7 @@ func kill(b: Dictionary) -> void:
 	b.cave.left -= 1
 	slain += 1
 	g.agony.ate(2)
+	g.maws.ate("foe")
 	g.rec.acc.beasts += 1
 	g.goals.did("beasts")
 	g.tally.folk += 1
