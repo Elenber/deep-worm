@@ -95,6 +95,7 @@ func eat(c: Dictionary) -> void:
 	if not cur.is_empty() and cur.eaten >= cur.total:
 		var info: Dictionary = Tune.EVENTS[cur.k]
 		done += 1
+		g.arms.count(cur.k)
 		g.gain(info.food * g.tasty())
 		var more: float = info.heal
 		g.mend(more)

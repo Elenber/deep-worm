@@ -107,8 +107,9 @@ func run() -> void:
 	check(not game.choosing and game.perks.size() + game.up("thorn") == 3, "взял карточку")
 
 	# хлам открывается сам и остаётся открытым
-	game.clock = Kit.TURBINE_AT + 1
-	game.level = Kit.TILL_AT
+	game.clock = Kit.JUNK.turbine.lock.n + 1
+	game.level = Kit.JUNK.till.lock.n
+	game.arms.watch_cd = 0.0
 	steps(1)
 	check(game.arms.unlocked("turbine") and game.arms.unlocked("till") and game.save.kit.size() == 2, "Турбина и Касса открылись")
 	fresh({"thorn": 1})
@@ -237,6 +238,7 @@ func run() -> void:
 		crawl(300, 1)
 	check(tank.hp < 1000.0, "Турели бьют танк сквозь землю")
 	h = hunter(game.pos + Vector2(0, 200))
+	game.shots = []
 	var was: float = tank.hp
 	for i in 90:
 		h.p = game.pos + Vector2(-60, 200); h.segs.fill(h.p)
@@ -322,10 +324,156 @@ func run() -> void:
 	for i in 330: crawl(500, 1)
 	check(not game.running, "не наелся — конец")
 
+	# ---------- оружие, которое открывается ----------
+	fresh({"laser": 1})
+	crawl(300, 60)
+	check(game.arms.more.beams().size() == 1, "Лазер: один луч")
+	h = hunter((game.pos + game.segs[-1]) / 2 + Vector2(0, 2))
+	steps(15)
+	check(h.hp < 1000.0, "луч ранит того, кто на нём")
+	game.arms.evo = {"laser": true}
+	game.mass = 20000.0
+	steps(60)
+	check(game.arms.more.beams().size() > 2, "Паутина: лучей много: %d" % game.arms.more.beams().size())
+	fresh({"laser": 3})
+	crawl(300, 40)
+	check(game.arms.more.beams().size() == 3, "третий ранг: луч торчит из пасти и хвоста")
+	var col: Dictionary = game.city.cols.filter(func(c): return c.list.size() > 2)[0]
+	var stood: float = col.list[1].hp
+	game.city.cut(Vector2(col.x - 60, col.list[1].y - 12), Vector2(col.x + 60, col.list[1].y - 12), 6.0, 0.05, 0.1)
+	check(col.list[1].hp < stood and col.list[0].hp == stood, "луч режет только свой этаж")
+
+	fresh({"mine": 1})
+	crawl(300, 260)
+	var far_mine: int = game.arms.more.mines.size()
+	check(far_mine >= 1, "Мины остаются в норе")
+	var m: Dictionary = game.arms.more.mines[0]
+	h = hunter(m.p)
+	crawl(300, 2)
+	check(h.hp < 1000.0 and not game.arms.more.mines.has(m), "Мина взорвалась под охотником")
+	fresh({"mine": 5})
+	game.arms.evo = {"mine": true}
+	crawl(300, 90)
+	m = game.arms.more.mines[0]; m.t = 0.0
+	var laid: int = game.arms.more.mines.size()
+	game.arms.more.explode(m)
+	check(game.arms.more.mines.size() == laid + 2, "Цепная реакция: вместо одной три")
+	game.arms.more.explode(game.arms.more.mines[-1])
+	check(game.arms.more.mines.size() == laid + 1, "малые мины дальше не делятся")
+
+	fresh({"sonar": 1})
+	crawl(300, 30)
+	h = hunter(game.pos + Vector2(120, 60))
+	for i in 130:
+		h.p = game.pos + Vector2(140, 90)
+		h.segs.fill(h.p)
+		crawl(300, 1)
+	check(h.hp < 1000.0, "Эхолот достаёт сквозь землю")
+	var once: float = 1000.0 - h.hp
+	check(once < game.power() * 1.3 * 2.5, "одна волна бьёт один раз: %.1f" % once)
+	fresh({"sonar": 2, "mine": 1})
+	crawl(300, 30)
+	game.arms.more.mines = []
+	game.arms.more.lay(game.pos + Vector2(100, 0), false)
+	game.arms.more.mines[0].t = 0.0
+	m = game.arms.more.mines[0]
+	game.arms.more.mine_cd = 99.0
+	game.arms.more.ping()
+	crawl(300, 45)
+	check(not game.arms.more.mines.has(m), "Эхолот подрывает Мины")
+	var house: int = game.city.cols.filter(func(c): return c.was < 3 and c.list.size() > 2)[0].house
+	game.city.collapse(house, Vector2.ZERO)
+	for i in 400: game.city.crumble_step(0.02)
+	check(game.city.cols.filter(func(c): return c.house == house).all(func(c): return c.list.is_empty()), "Резонанс рассыпает дом целиком")
+
+	fresh({"spark": 1, "slime": 2})
+	crawl(300, 60)
+	h = hunter(game.pos + Vector2(100, 0))
+	var h2 := hunter(game.pos + Vector2(200, 60))
+	var h3 := hunter(game.arms.slime[2].p if game.arms.slime.size() > 2 else game.pos)
+	game.arms.more.charge = 1.0
+	game.arms.slime_cd = 99.0
+	game.arms.more.spark(0.01)
+	check(h.hp < 1000.0 and h2.hp < 1000.0 and game.arms.more.charge == 0.0, "Разряд скачет по цепочке")
+	check(h3.hp < 1000.0, "и бежит по слизи")
+	fresh({"spark": 5})
+	game.arms.evo = {"spark": true}
+	crawl(200, 10)
+	h = hunter(game.pos + Vector2(100, 0))
+	game.arms.more.charge = 1.0
+	game.arms.more.spark(0.01)
+	check(game.arms.more.storm.size() == 6, "Гроза: шесть молний с неба")
+	crawl(200, 60)
+	check(game.arms.more.storm.is_empty(), "все ударили")
+
+	fresh({"spore": 5})
+	crawl(200, 20)
+	for i in 4:
+		game.add_foe("tank", game.pos.x + 60 + 40 * i, 0.0)
+		game.foes[-1].hp = 1000.0; game.foes[-1].cd = 99.0
+	game.arms.more.spore_cd = 0.0
+	crawl(200, 75)
+	check(game.foes.any(func(f): return f.has("rot")) and game.foes.any(func(f): return f.hp < 1000.0), "Споры заражают и точат")
+	check(game.foes.filter(func(f): return f.hp < 999.0).size() >= 2, "заражённый танк стреляет по своим")
+	var ill: int = game.arms.more.sick.size()
+	game.arms.more.scorch(func(_p, _r): return true)
+	check(ill > 0 and not game.arms.more.clouds.is_empty(), "огонь взрывает заражённых")
+	h = hunter(game.pos + Vector2(150, 0))
+	game.arms.more.infect({"k": "hunter", "o": h, "p": h.p})
+	h.rest = 0.0
+	game.arms.more.sick_cd = 0.0
+	game.arms.more.spores(0.01)
+	check(h.rest > 0.0, "заражённый охотник не нападает")
+
+	fresh({"brood": 1})
+	crawl(200, 260)
+	check(game.form.kids.size() == 1, "из яйца вылупился детёныш")
+	game.arms.evo = {"brood": true}
+	game.form.kids[0].l = 1.0
+	crawl(200, 2)
+	check(game.form.kids.size() == 2, "Рой делится")
+	crawl(200, 1400)
+	check(game.form.kids.size() <= 10, "детёныши не копятся без конца: %d" % game.form.kids.size())
+
+	fresh({"aura": 1})
+	crawl(300, 20)
+	h = hunter(game.pos + Vector2(50, 0))
+	for i in 30:
+		h.p = game.pos + Vector2(50, 0)
+		crawl(300, 1)
+	check(h.hp < 1000.0, "Жар жжёт вокруг головы")
+	game.arms.evo = {"aura": true}
+	game.hp = 50.0
+	game.add_foe("mob", game.pos.x, 0.0)
+	game.foes[0].p = game.pos
+	game.foes[0].hp = 0.1
+	game.arms.more.aura_cd = 0.0
+	game.arms.more.aura(0.01)
+	check(game.hp > 50.0, "Домна лечит за сгоревших")
+
+	# открытие: счёт копится, подсказка есть
+	game.save.kit = {}
+	game.save.stat = {}
+	fresh({"thorn": 1})
+	check(not game.arms.unlocked("brood") and game.arms.have("brood") == 0, "Кладка закрыта")
+	for i in 25: game.arms.count("cocoon")
+	game.arms.watch_cd = 0.0
+	game.arms.watch(0.1)
+	check(game.arms.unlocked("brood"), "25 коконов открывают Кладку")
+	game.perks.brood = 3
+	game.arms.watch_cd = 0.0
+	game.arms.watch(0.1)
+	check(game.arms.unlocked("doll"), "третий ранг Кладки открывает Матрёшку")
+	check(game.hud.teaser().begins_with("\nЗакрыто: "), "после захода видно, что открыть дальше: " + game.hud.teaser().strip_edges())
+	check(Kit.pairs("doll") == ["mine", "brood"] and game.arms.mates("mine") == ["doll"], "у Матрёшки две пары")
+	for w in Kit.WEAPONS: check(Kit.JUNK.has(Kit.WEAPONS[w].key) and Kit.WEAPONS[w].r.size() == 4, "у оружия есть пара и тексты рангов: " + Kit.WEAPONS[w].n)
+
 	# хлам
 	fresh()
 	var base: Array = [game.power(), game.hp_max(), game.pace(), game.arms.longer(), game.arms.pull()]
 	game.perks = {"weight": 1, "fridge": 1, "turbine": 1, "hydrant": 1, "lode": 1, "till": 1}
+	game.perks.merge({"bell": 1, "battery": 1, "rail": 1, "hose": 1, "doll": 1})
+	check(game.arms.area() > 1.0 and game.arms.quick() < 1.0 and game.want_segs() == 9, "Колокол, Аккумулятор и Шланг работают")
 	var more: Array = [game.power(), game.hp_max(), game.pace(), game.arms.longer(), game.arms.pull()]
 	check(range(5).all(func(i): return more[i] > base[i]), "каждый хлам что-то даёт")
 	game.xp = 0.0; game.learn(100.0)

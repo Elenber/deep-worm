@@ -216,8 +216,9 @@ func crawl(k: Dictionary, dt: float) -> void:
 	if k.bite <= 0:
 		k.bite = 0.14
 		var r: float = 20.0 * sqrt(g.size())
-		g.city.bite(k.p, r, g.power() * 0.6, 0.9, 0.14)
-		g.strike(k.p, r, g.power() * 0.6)
+		var w: float = g.power() * k.get("w", 0.6)   # у детёнышей Кладки своя сила
+		g.city.bite(k.p, r, w, 0.9, 0.14)
+		g.strike(k.p, r, w)
 
 func draw() -> void:
 	var s: float = sqrt(g.size())

@@ -194,6 +194,8 @@ func call_champ(who := "") -> void:
 
 ## Вожак съеден: редкий выбор вне уровня.
 func champ_done(q: Dictionary) -> void:
+	g.arms.count("champ")
+	g.arms.count(q.champ)
 	g.prize += 1
 	g.picks += 1
 	g.mend(g.hp_max() * Tune.CHAMP.heal)
@@ -329,7 +331,7 @@ func harm(h: Dictionary, dmg: float) -> void:
 func draw() -> void:
 	var steel := Color(1.3, 1.25, 1.45)   # темнее под землёй их не видно
 	for h in hunters:
-		var tint: Color = Color(2.4, 2.4, 2.4) if h.hit > 0 else (Color(1.7, 1.35, 0.8) if h.pack else Color(1.9, 0.75, 0.8) if h.has("champ") else steel)   # стая золотистая
+		var tint: Color = Color(2.4, 2.4, 2.4) if h.hit > 0 else Color(0.8, 1.7, 0.7) if h.has("rot") else (Color(1.7, 1.35, 0.8) if h.pack else Color(1.9, 0.75, 0.8) if h.has("champ") else steel)   # стая золотистая
 		var b := big(h)
 		for i in range(h.segs.size() - 1, -1, -1):
 			var lead: Vector2 = h.p if i == 0 else h.segs[i - 1]

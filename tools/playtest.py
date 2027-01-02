@@ -107,6 +107,12 @@ def report(rows):
     grown = [f"{r['k']} {clock(r['t'])}" for r in rows if r["e"] == "evolve"]
     if grown:
         print("  эволюции: " + ", ".join(grown))
+    maw = [f"{r['k']} {clock(r['t'])}" for r in rows if r["e"] == "maw"]
+    if maw:
+        print("  пасть: " + ", ".join(maw))
+    found = [f"{r['k']} {clock(r['t'])}" for r in rows if r["e"] in ("node", "relic")]
+    if found:
+        print("  узлы и реликвии: " + ", ".join(found))
     last = [f"{'выжил' if r['k'] == 'won' else 'не успел'} {clock(r['t'])} ({r['got']} из {r['need']})" for r in rows if r["e"] == "agony" and r["k"] != "come"]
     if last:
         print("  агония: " + ", ".join(last))

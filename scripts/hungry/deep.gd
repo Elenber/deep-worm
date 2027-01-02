@@ -77,7 +77,12 @@ func fill(c: Dictionary) -> void:
 			gems.append({"p": c.p + Vector2(-40 + 80 * i, c.r * 0.4), "k": "ore", "cave": c})
 		c.left = 0
 		return
-	if c.kind == "vault":
+	if c.kind == "node":   # узел: сторож, две личинки и предмет под решёткой
+		beast("guard", c, c.p)
+		for i in 2:
+			beast("grub", c, c.p + Vector2(-60 + 120 * i, 20))
+		gems.append({"p": c.p + Vector2(0, c.r * 0.2), "k": "node", "cave": c, "item": "weight"})
+	elif c.kind == "vault":
 		beast("guard", c, c.p)
 		gems.append({"p": c.p + Vector2(0, c.r * 0.55), "k": "cocoon", "cave": c})
 		gems.append({"p": c.p + Vector2(70, c.r * 0.35), "k": "core", "cave": c})
@@ -123,13 +128,15 @@ func step(dt: float) -> void:
 	burn_cd -= dt
 	for i in range(gems.size() - 1, -1, -1):
 		var q: Dictionary = gems[i]
+		if q.k == "node" and q.cave.left > 0:
+			continue
 		# рядом с пастью добыча летит сама: иначе вокруг неё можно кружить вечно
 		var pull: float = 4.5 if g.fuse.on("magnet") and q.k in ["ore", "heart"] else g.arms.pull()
 		if q.p.distance_to(g.pos) < 130.0 * scale() * pull + g.bite_r():
 			q.p = q.p.move_toward(g.pos, 420.0 * dt * (2.0 if pull > 1.0 else 1.0))
 		if q.p.distance_to(g.pos) < g.bite_r() + 16 * scale():
 			gems.remove_at(i)
-			if q.cave.is_empty() and not q.has("vein"):
+			if q.cave.is_empty() and not q.has("vein") and q.k != "relic":
 				lost.append(g.clock + Tune.LOOSE_BACK)
 			take(q)
 	if not lost.is_empty() and lost[0] <= g.clock:
@@ -139,7 +146,7 @@ func step(dt: float) -> void:
 		if c.back > 0 and g.clock > c.back and absf(c.p.x - g.pos.x) > 800:
 			gems = gems.filter(func(q): return not is_same(q.cave, c))
 			fill(c)
-		elif c.back < 0 and c.left == 0 and not gems.any(func(q): return is_same(q.cave, c)):
+		elif c.kind != "node" and c.back < 0 and c.left == 0 and not gems.any(func(q): return is_same(q.cave, c)):
 			c.back = g.clock + Tune.CAVE_BACK * (2.0 if c.kind == "vault" else 1.0)
 	for b in beasts:
 		crawl(b, dt)
@@ -147,8 +154,16 @@ func step(dt: float) -> void:
 		boil(v, dt)
 
 func take(q: Dictionary) -> void:
+	if q.k == "node":
+		g.bonus.grab(q)
+		return
+	if q.k == "relic":
+		g.bonus.relic(q)
+		return
 	got += 1
 	g.rec.acc.gems += 1
+	if q.k in ["cocoon", "core", "ore"]:
+		g.arms.count(q.k)
 	g.lesson.did("gem")
 	g.goals.did("gems")
 	g.fuse.gem()
@@ -294,6 +309,7 @@ func kill(b: Dictionary) -> void:
 	g.snd.play("boom")
 	if b.cave.left == 0:
 		raided += 1
+		g.arms.count("cave")
 		g.goals.did("nest")
 		g.say(b.p + Vector2(0, -50), "лакуна разорена", GOLD, true)
 
@@ -379,6 +395,9 @@ func draw(x0: float, x1: float) -> void:
 			body(b, s)
 
 func gem(q: Dictionary, s: float) -> void:
+	if q.k in ["node", "relic"]:
+		g.bonus.draw_gem(q, s)
+		return
 	var c := GOLD if q.has("vein") else tint(q.k)
 	var p: Vector2 = q.p + Vector2(0, 3 * sin(g.now * 2.5 + q.p.x))
 	var glow := 0.16 + 0.07 * sin(g.now * 4 + q.p.x)
@@ -391,7 +410,7 @@ func gem(q: Dictionary, s: float) -> void:
 func body(b: Dictionary, s: float) -> void:
 	var white: bool = b.hit > 0
 	var asleep: bool = b.mode in ["sleep", "home"]
-	var tone := Color(2.2, 2.2, 2.2) if white else Color(0.8, 0.8, 0.9) if asleep else Color.WHITE
+	var tone := Color(2.2, 2.2, 2.2) if white else Color(0.7, 1.5, 0.6) if b.has("rot") else Color(0.8, 0.8, 0.9) if asleep else Color.WHITE
 	var side := Vector2(1, -1.0 if cos(b.a) < 0 else 1.0)
 	if b.k == "grub":
 		for i in range(b.segs.size() - 1, -1, -1):

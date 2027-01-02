@@ -5,6 +5,7 @@ extends RefCounted
 const Tune := preload("res://scripts/hungry/tune.gd")
 const Kit := preload("res://scripts/hungry/kit.gd")
 const Art := preload("res://scripts/art.gd")
+const Arsenal := preload("res://scripts/hungry/arsenal.gd")
 const INK := Color("#191b32")
 const GOLD := Color("#ffd58a")
 const RED := Color("#ed629f")
@@ -33,8 +34,12 @@ var aim_at := Vector2.ZERO
 var aim_t := 0.0
 var flashes: Array = []   # вспышки у стволов: {i — ствол, l}
 
+var more                  # оружие, которое открывается по ходу игры
+var watch_cd := 0.0
+
 func _init(game) -> void:
 	g = game
+	more = Arsenal.new(game)
 
 ## Новый заход: в руках только оружие червяка.
 func reset() -> void:
@@ -60,6 +65,7 @@ func new_town() -> void:
 	flashes = []
 	gun_a = {}
 	aim_t = 0.0
+	more.new_town()
 
 # ---------- что взято и что предложить ----------
 func weapons() -> Array:
@@ -93,21 +99,21 @@ func offer() -> Array:
 		if not ripe.is_empty():
 			ripe.shuffle()
 			return ripe.slice(0, 3).map(func(k): return "evo_" + k)
-	var own: Array = (weapons() + junk()).filter(func(k): return g.up(k) < Kit.top(k))
+	var own: Array = (weapons() + junk()).filter(func(k): return g.up(k) < Kit.top(k) and not g.bonus.banned.has(k))
 	own.shuffle()
 	var fresh: Array = []
 	if weapons().size() < Kit.SLOTS:
 		fresh += Kit.WEAPONS.keys().filter(func(k): return g.up(k) == 0 and unlocked(k))
 	if junk().size() < Kit.SLOTS:
 		fresh += Kit.JUNK.keys().filter(func(k): return g.up(k) == 0 and unlocked(k))
+	fresh = fresh.filter(func(k): return not g.bonus.banned.has(k))
 	fresh.shuffle()
 	if g.prize > 0:   # добыча вожака растит то, что уже есть
 		return (own + fresh).slice(0, 3)
 	# чаще показываем пару к тому, что уже взято
 	if randf() < 0.5:
 		for k in fresh:
-			var mate: String = Kit.WEAPONS[k].key if Kit.WEAPONS.has(k) else Kit.pair(k)
-			if g.up(mate) > 0:
+			if mates(k).any(func(m): return g.up(m) > 0):
 				fresh.erase(k)
 				fresh.push_front(k)
 				break
@@ -116,6 +122,10 @@ func offer() -> Array:
 	out += (own.slice(n) + fresh.slice(3 - n)).slice(0, 3 - out.size())
 	out.shuffle()
 	return out
+
+## С чем предмет складывается: оружие — со своим хламом, хлам — с одним или двумя видами оружия.
+func mates(k: String) -> Array:
+	return [Kit.WEAPONS[k].key] if Kit.WEAPONS.has(k) else Kit.pairs(k)
 
 func take(k: String) -> void:
 	if k.begins_with("evo_"):
@@ -142,12 +152,46 @@ func evolve(k: String) -> void:
 	g.snd.play("bigboom")
 	g.snd.play("unlock", 0.0, 0.8)
 
-## Закрытый хлам открывается прямо посреди захода и сразу попадает в выбор.
-func watch() -> void:
-	if g.clock >= Kit.TURBINE_AT:
-		open("turbine")
-	if g.level >= Kit.TILL_AT:
-		open("till")
+## Закрытое открывается прямо посреди захода и сразу попадает в выбор.
+func watch(dt: float) -> void:
+	watch_cd -= dt
+	if watch_cd > 0:
+		return
+	watch_cd = 0.5
+	for k in Kit.locked():
+		if not unlocked(k) and have(k) >= Kit.item(k).lock.n:
+			open(k)
+
+## Счёт, который копится между заходами.
+func count(what: String, n := 1.0) -> void:
+	if g.classic:
+		return
+	if not g.save.has("stat"):
+		g.save.stat = {}
+	g.save.stat[what] = float(g.save.stat.get(what, 0.0)) + n
+
+## Сколько уже сделано для открытия предмета.
+func have(k: String) -> int:
+	var l: Dictionary = Kit.item(k).lock
+	match l.k:
+		"clock": return int(g.clock)
+		"level": return g.level
+		"segs": return g.want_segs()
+		"with": return int(g.clock) if g.worm == l.of else 0
+		"folk": return g.tally.get("folk", 0)
+		"rank": return l.of.map(func(w): return g.up(w)).max()
+	return int(g.save.get("stat", {}).get(l.k, 0))
+
+## Что откроется раньше всего: для экрана после захода. Пусто — открыто всё.
+func next_lock() -> String:
+	var best := ""
+	var bk := -1.0
+	for k in Kit.locked():
+		var part: float = float(have(k)) / Kit.item(k).lock.n
+		if not unlocked(k) and part > bk:
+			bk = part
+			best = k
+	return best
 
 func open(k: String) -> void:
 	if unlocked(k):
@@ -157,7 +201,7 @@ func open(k: String) -> void:
 	g.save.kit[k] = 1
 	g.store()
 	g.rec.note("unlock", {"k": k})
-	g.hud.flash("Открыт хлам: %s!" % Kit.item(k).n, GOLD)
+	g.hud.flash(("Открыт червяк: %s!" if Kit.WORMS.has(k) else "Открыто: %s!") % Kit.item(k).n, GOLD)
 	g.snd.play("unlock")
 
 # ---------- поправки к числам червя ----------
@@ -170,6 +214,14 @@ func force() -> float:
 func longer() -> float:
 	return 1.0 + 0.25 * g.up("hydrant")
 
+## Колокол: размах всего оружия.
+func area() -> float:
+	return 1.0 + 0.12 * g.up("bell")
+
+## Аккумулятор: во сколько раз короче перезарядка.
+func quick() -> float:
+	return pow(0.92, g.up("battery"))
+
 ## Насколько дальше летит добыча.
 func pull() -> float:
 	return 1.0 + 0.8 * g.up("lode")
@@ -178,7 +230,7 @@ func pull() -> float:
 func step(dt: float) -> void:
 	if g.classic:
 		return
-	watch()
+	watch(dt)
 	if g.up("thorn") > 0:
 		thorns(dt)
 	if g.up("tongue") > 0:
@@ -189,13 +241,15 @@ func step(dt: float) -> void:
 		flame(dt)
 	if g.up("turret") > 0:
 		turrets(dt)
+	more.step(dt)
 	for i in range(flashes.size() - 1, -1, -1):
 		flashes[i].l -= dt
 		if flashes[i].l <= 0:
 			flashes.remove_at(i)
 
-## Ранит всех, кого касается touch(точка, запас). Каждого один раз за вызов.
-func sweep(touch: Callable, d: float) -> void:
+## Ранит всех, кого касается touch(точка, запас). Каждого один раз за вызов. Возвращает, сколько убито.
+func sweep(touch: Callable, d: float) -> int:
+	var dead := 0
 	for h in g.wrath.hunters.duplicate():
 		var b: float = g.wrath.big(h)
 		var near: bool = touch.call(h.p, 14.0 * b)
@@ -203,12 +257,15 @@ func sweep(touch: Callable, d: float) -> void:
 			near = near or touch.call(h.segs[i], 8.0 * b)
 		if near:
 			g.wrath.harm(h, d)
+			dead += int(h.hp <= 0)
 	for b in g.deep.beasts.duplicate():
 		if touch.call(b.p, Tune.BEASTS[b.k].r * g.deep.scale()):
 			g.deep.harm(b, d)
+			dead += int(b.hp <= 0)
 	for f in g.foes.duplicate():
 		if f.hp > 0 and touch.call(f.p + Vector2(0, -8 if f.k != "drone" else 0), 14.0 * g.wrath.big(f)):
 			g.hurt(f, d)
+			dead += int(f.hp <= 0)
 	for c in g.events.cars.duplicate():
 		if touch.call(c.p + Vector2(0, -14), 20.0):
 			g.events.bite(c.p + Vector2(0, -14), 4.0, d)
@@ -217,6 +274,7 @@ func sweep(touch: Callable, d: float) -> void:
 			if touch.call(g.boss.segs[i], 16.0):
 				g.boss.bite(g.boss.segs[i], 2.0, d)
 				break
+	return dead
 
 ## Люди и машинки, которых коснулось, идут в корм.
 func gather(touch: Callable, more := 1.0) -> void:
@@ -261,7 +319,7 @@ func thorns(dt: float) -> void:
 	gather(touch)
 
 func thorn_r() -> float:
-	return (15.0 + 2.0 * g.up("thorn")) * g.size() * (1.35 if evolved("thorn") else 1.0)
+	return (15.0 + 2.0 * g.up("thorn")) * g.size() * (1.35 if evolved("thorn") else 1.0) * area()
 
 ## Мясорубка тянет врагов к ближайшему боку.
 func grind(pts: Array, r: float) -> void:
@@ -285,7 +343,7 @@ func grind(pts: Array, r: float) -> void:
 
 # ---------- Язык ----------
 func tongue_far() -> float:
-	return (230.0 + 35.0 * g.up("tongue")) * sqrt(g.size()) * (1.0 + 0.1 * g.up("lode"))
+	return (230.0 + 35.0 * g.up("tongue")) * sqrt(g.size()) * (1.0 + 0.1 * g.up("lode")) * area()
 
 func tongue(dt: float) -> void:
 	tongue_cd -= dt
@@ -294,7 +352,7 @@ func tongue(dt: float) -> void:
 		var prey := find(5 if evolved("tongue") else 2 if n >= 4 else 1)
 		tongue_cd = 0.25
 		if not prey.is_empty():
-			tongue_cd = 3.0 - 0.35 * n
+			tongue_cd = (3.0 - 0.35 * n) * quick()
 			for q in prey:
 				tongues.append({"k": q.k, "o": q.o, "t": 0.0, "tip": g.pos, "held": false, "c": Color.WHITE, "car": false, "n": 0})
 			g.snd.play("dash", 0.0, 1.5)
@@ -320,7 +378,7 @@ func find(n: int) -> Array:
 			add.call("foe", f, f.p, 1 if f.k == "drone" else 3)
 	if g.up("tongue") >= 3:
 		for q in g.deep.gems:
-			if q.k != "cocoon":
+			if not q.k in ["cocoon", "node", "relic"]:
 				add.call("gem", q, q.p, 4)
 	if all.is_empty():
 		for f in g.folk:
@@ -397,7 +455,7 @@ func bite() -> float:
 
 # ---------- Шлейф ----------
 func slime_r() -> float:
-	return (16.0 + 2.0 * g.up("slime")) * sqrt(g.size()) * (1.4 if evolved("slime") else 1.0)
+	return (16.0 + 2.0 * g.up("slime")) * sqrt(g.size()) * (1.4 if evolved("slime") else 1.0) * area()
 
 func trail(dt: float) -> void:
 	var n: int = g.up("slime")
@@ -468,7 +526,7 @@ func near_any(pts: Array, r: float) -> Callable:
 
 # ---------- Огнемёт ----------
 func flame_far() -> float:
-	return (150.0 + 22.0 * g.up("flame")) * sqrt(g.size())
+	return (150.0 + 22.0 * g.up("flame")) * sqrt(g.size()) * area()
 
 ## Откуда и куда бьёт огонь: пасть, а у дракона ещё и хвост.
 func jets() -> Array:
@@ -487,7 +545,7 @@ func flame(dt: float) -> void:
 	if flame_on > 0:
 		flame_on -= dt
 		if flame_on <= 0 and not dragon:
-			flame_cd = 2.6 - 0.3 * n
+			flame_cd = (2.6 - 0.3 * n) * quick()
 	else:
 		flame_cd -= dt
 		if flame_cd <= 0 or dragon:
@@ -524,6 +582,7 @@ func flame(dt: float) -> void:
 		if breaks(j[0]):
 			g.city.bite(Vector2(j[0].x, g.line_at(j[0].x) - 14), wide, d, 0.8, 0.12)
 	g.roast = 1.0
+	more.scorch(touch)
 	for q in slime:
 		if not q.fire and touch.call(q.p, 10.0):
 			ignite(q)
@@ -532,7 +591,7 @@ func flame(dt: float) -> void:
 ## Стволы на спине: откуда стреляет каждый.
 func muzzles() -> Array:
 	var out: Array = []
-	var n: int = g.up("turret") + 1
+	var n: int = g.up("turret") + 1 + g.up("doll")
 	for i in range(1, g.segs.size() - 1, 2):
 		if out.size() >= n:
 			break
@@ -570,7 +629,7 @@ func turrets(dt: float) -> void:
 	aim_at = to
 	aim_t = 0.6
 	var n: int = g.up("turret")
-	gun_cd = 0.9 / (n + 1) / (1.0 + 3.0 * heat)
+	gun_cd = 0.9 / (n + 1 + g.up("doll")) / (1.0 + 3.0 * heat) * quick()
 	if battery:
 		heat += gun_cd / 3.0
 		if heat >= 1.0:
@@ -639,6 +698,7 @@ func struck(p: Vector2, d: float) -> bool:
 # ---------- отрисовка ----------
 ## Слизь лежит под червём.
 func draw_under(x0: float, x1: float) -> void:
+	more.draw_under(x0, x1)
 	if slime.is_empty():
 		return
 	var r := slime_r()
@@ -667,6 +727,7 @@ func draw() -> void:
 		for j in jets():
 			draw_jet(j[0], j[1])
 	draw_tongues()
+	more.draw()
 
 func draw_thorns() -> void:
 	var n: int = g.up("thorn")

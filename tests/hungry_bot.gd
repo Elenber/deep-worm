@@ -1,7 +1,7 @@
 extends SceneTree
 ## Бот «Прожорливого»: играет заходы целиком, способности берёт наугад, в логове тратит всё.
 ## Печатает строку на каждую минуту и итог захода.
-## godot --headless --path . -s tests/hungry_bot.gd -- <сколько заходов> [номер города, 0 — с начала] [форма] [путь] [den5 — логово 5-й ступени] [late — сразу к Матке] [stay — не уходить из пройденного города] [classic — прежняя игра с органами]
+## godot --headless --path . -s tests/hungry_bot.gd -- <сколько заходов> [номер города, 0 — с начала] [форма] [путь] [den5 — логово 5-й ступени] [late — сразу к Матке] [stay — не уходить из пройденного города] [classic — прежняя игра с органами] [all — всё оружие открыто]
 
 const Tune := preload("res://scripts/hungry/tune.gd")
 var game
@@ -21,6 +21,9 @@ func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	game.save = {"food": 0, "den": {}, "runs": 0, "bests": {}, "wins": {}, "times": {}, "set": {"sfx": 0.0, "amb": 0.0, "test": 1.0}}
 	game.apply_opts()
+	if args.has("all"):   # всё оружие и хлам открыты
+		game.save.kit = {}
+		for k in game.Kit.locked(): game.save.kit[k] = 1
 	for a in args:
 		if a.begins_with("den"):   # логово, прокачанное до этой ступени
 			for k in Tune.DEN: game.save.den[k] = mini(Tune.DEN[k].max, int(a.trim_prefix("den")))
@@ -128,12 +131,19 @@ func dive(n: int) -> bool:
 			return false
 	elif game.boss.on or game.tide.phase == "quake" or game.air:
 		return false
-	var down: bool = game.lesson.key() == "gem" or game.tide.phase in ["raid", "vein"] or game.goals.key in ["gems", "beasts", "nest", "cocoon"] or game.hp < game.hp_max() * 0.4
+	var node = null   # к узлу неподалёку, если здоровье позволяет
+	if not game.classic and game.hp > game.hp_max() * 0.6:
+		for q in game.bonus.nodes():
+			if q.p.distance_to(game.pos) < 1300:
+				node = q.p
+	var down: bool = node != null or game.lesson.key() == "gem" or game.tide.phase in ["raid", "vein"] or game.goals.key in ["gems", "beasts", "nest", "cocoon"] or game.hp < game.hp_max() * 0.4
 	if not down or game.tide.under > 13 and game.tide.phase != "raid":
 		return false
 	var to = null
 	if game.goals.key in ["beasts", "nest", "cocoon"] and game.hp > game.hp_max() * 0.5:
 		to = game.goals.mark()
+	if node != null:
+		to = node
 	if game.tide.phase == "vein":
 		to = game.tide.goal()
 	if to == null:

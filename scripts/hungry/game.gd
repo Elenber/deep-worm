@@ -7,6 +7,8 @@ const Tune := preload("res://scripts/hungry/tune.gd")
 const Kit := preload("res://scripts/hungry/kit.gd")
 const Arms := preload("res://scripts/hungry/arms.gd")
 const Agony := preload("res://scripts/hungry/agony.gd")
+const Maws := preload("res://scripts/hungry/maws.gd")
+const Bonus := preload("res://scripts/hungry/bonus.gd")
 const Events := preload("res://scripts/hungry/events.gd")
 const Form := preload("res://scripts/hungry/form.gd")
 const Vents := preload("res://scripts/hungry/vents.gd")
@@ -47,6 +49,8 @@ var vents: Vents
 var fuse: Fuse
 var arms: Arms
 var agony: Agony
+var maws: Maws
+var bonus: Bonus
 var rec: Record
 var lesson: Lesson
 var boss: Boss
@@ -166,6 +170,8 @@ func _ready() -> void:
 	fuse = Fuse.new(self)
 	arms = Arms.new(self)
 	agony = Agony.new(self)
+	maws = Maws.new(self)
+	bonus = Bonus.new(self)
 	rec = Record.new(self)
 	lesson = Lesson.new(self)
 	boss = Boss.new(self)
@@ -303,7 +309,9 @@ func slots() -> int:
 
 func make_offer() -> void:
 	if not classic:
-		offer = arms.offer()
+		offer = maws.offer()
+		if offer.is_empty():
+			offer = arms.offer()
 		return
 	offer = form.offer(level - picks + 1)
 	if not offer.is_empty():
@@ -361,7 +369,10 @@ func take(i: int) -> void:
 		hud.show_choice()
 		begin(int(k.trim_prefix("city")))
 		return
-	if not classic:
+	if not classic and k.begins_with("maw_"):   # пасть растёт сверх обычного выбора
+		maws.take(k)
+		picks += 1
+	elif not classic:
 		arms.take(k)
 	elif form_offer():
 		form.take(k)
@@ -431,7 +442,7 @@ func dash_max() -> int:
 func want_segs() -> int:
 	if classic:
 		return mini(30, 6 + int(mass / 90.0))
-	return mini(Kit.NUM.segs_max, 6 + int(sqrt(mass / Kit.NUM.segs)))
+	return mini(Kit.NUM.segs_max, 6 + int(sqrt(mass / Kit.NUM.segs))) + 3 * up("hose")
 
 # ---------- земля ----------
 func cell(x: int, y: int) -> int:
@@ -568,8 +579,14 @@ func reset(from := 0) -> void:
 	form.kids = []
 	form.reset()
 	fuse.reset()
+	if not classic:
+		worm = save.get("worm", "gulper")
+		if not Kit.WORMS.has(worm) or not arms.unlocked(worm):
+			worm = "gulper"
 	arms.reset()
 	agony.reset()
+	maws.reset()
+	bonus.reset()
 	enter_town()
 
 ## Новый город: способности и уровень остаются.
@@ -589,6 +606,7 @@ func enter_town() -> void:
 	events.reset()
 	wrath.reset(Tune.ANGER_START[town], wrath.anger)
 	deep.reset()
+	bonus.place()
 	tide.reset()
 	goals.reset(wrath.chase)
 	foes = []; folk = []; shots = []; bits = []; pops = []; rings = []
@@ -932,6 +950,8 @@ func step(dt: float) -> void:
 	step_roar(dt)
 	fuse.step(dt)
 	arms.step(dt)
+	maws.step(dt)
+	bonus.step(dt)
 	agony.step(dt)
 	for list in [bits, pops, rings]:
 		for i in range(list.size() - 1, -1, -1):
@@ -980,7 +1000,7 @@ func move(dt: float) -> void:
 	var press := boost and not was_boost
 	was_boost = boost
 	var s := size()
-	var run := pace() * form.speed()
+	var run := pace() * form.speed() * maws.speed()
 	form.step(dt, boost)
 	var want := (aim - pos).angle()
 	if not air:
@@ -1106,18 +1126,19 @@ func place_body() -> void:
 # ---------- еда ----------
 func eat(dt: float) -> void:
 	var r := bite_r()
-	var res: Vector2i = city.bite(pos + Vector2.from_angle(ang) * 8 * size(), r, power(), 1.0, 0.15)
+	var jaw := power() * maws.bite_k("head")
+	var res: Vector2i = city.bite(pos + Vector2.from_angle(ang) * 8 * size(), r, jaw, 1.0, 0.15)
 	if res.y > 0:
 		rec.acc.grind += dt
 	if res.x > 0:
 		# прочный этаж тормозит, мелочь пролетаем насквозь
-		vel *= (lerpf(form.drag(), 1.0, 0.5) if up("jaws") else form.drag()) if res.y > 0 else 0.965
+		vel *= (lerpf(form.drag(), 1.0, 0.5) if up("jaws") else maws.drag(form.drag())) if res.y > 0 else 0.965
 		shake = maxf(shake, 3.0 + res.y)
-	strike(pos, r, power())
+	strike(pos, r, jaw, 1.0 if classic else maws.prey_k("head"))
 	for f in foes.duplicate():
 		if f.t < clock and f.p.distance_to(pos) < r + 16 * wrath.big(f):
 			f.t = clock + 0.12
-			hurt(f, power() * 1.5)
+			hurt(f, jaw * 1.5)
 	for i in range(folk.size() - 1, -1, -1):
 		var f: Dictionary = folk[i]
 		var reach := r * (2.6 if up("gulp") else 1.0 + 0.2 * up("lode"))
@@ -1147,11 +1168,12 @@ func eat(dt: float) -> void:
 						hurt(f, power() * 0.6)
 
 ## Бьёт всё подвижное, кроме людей: события и охотников.
-func strike(p: Vector2, r: float, d: float) -> void:
+## prey — во сколько раз больнее охотникам и жителям глубины.
+func strike(p: Vector2, r: float, d: float, prey := 1.0) -> void:
 	events.bite(p, r, d)
 	boss.bite(p, r, d)
-	deep.bite(p, r, d)
-	wrath.bite(p, r, d * ({"drill": 3.0}.get(form.kind, 1.0)) * (3.0 if form.path == "deep" else 1.0))
+	deep.bite(p, r, d * prey)
+	wrath.bite(p, r, d * prey * ({"drill": 3.0}.get(form.kind, 1.0)) * (3.0 if form.path == "deep" else 1.0))
 
 func gain(n: float) -> void:
 	food += n
@@ -1429,8 +1451,9 @@ func wound(d: float, p: Vector2, by := "", from = null) -> void:
 		later.append({"t": clock + 0.05, "p": pos, "r": 130.0 * sqrt(size()), "d": power() * 1.8})
 	if form.kind == "drill" and not air:
 		d *= Tune.SKIN
-	d *= num("hurt", 1.0) * (boss.hard() if by == boss.title() else wrath.hard()) * (1.0 - Tune.ARMOR_RANK * up("armor")) * (1.0 - 0.02 * den("dodge"))
+	d *= num("hurt", 1.0) * (boss.hard() if by == boss.title() else wrath.hard()) * (1.0 - Tune.ARMOR_RANK * up("armor")) * (1.0 - 0.02 * den("dodge")) * (1.0 - 0.08 * up("rail"))
 	hp -= d
+	arms.count("hurt", d)
 	safe = maxf(num("safe", Tune.SAFE.from), clampf(Tune.SAFE.from + Tune.SAFE.k * d / hp_max(), Tune.SAFE.from, Tune.SAFE.most))
 	hurt_by = by
 	rec.hurt(by, d)
@@ -1563,10 +1586,14 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		choosing = false
 		offer = []
 		hud.show_choice()
+	elif choosing and e.shift_pressed and e.physical_keycode in [KEY_1, KEY_2, KEY_3]:
+		bonus.ban(e.physical_keycode - KEY_1)
 	elif choosing and e.keycode in [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5]:
 		take(e.keycode - KEY_1)
 	elif choosing and e.keycode == KEY_R:
 		swap()
+	elif e.physical_keycode == KEY_E and running and not choosing and not paused:
+		bonus.summon()
 	elif e.physical_keycode == KEY_B and running and rec.on():
 		rec.note("mark", {"town": town, "share": snappedf(city.share(), 0.001), "lvl": level})
 		hud.flash("Отмечено: скучно")
@@ -1627,6 +1654,7 @@ func _draw() -> void:
 	var x0 := cam.position.x - vs.x / 2
 	var x1 := cam.position.x + vs.x / 2
 	deep.draw(x0, x1)
+	bonus.draw()
 	vents.draw(self, x0, x1)
 	city.draw(self, x0, x1)
 	draw_shield()
@@ -1641,7 +1669,7 @@ func _draw() -> void:
 			continue
 		var tint := Color(2.4, 2.4, 2.4) if f.hit > 0 else Color.WHITE
 		if f.hit <= 0:
-			tint = Color(1.7, 0.75, 0.75) if f.has("champ") else Color(1.6, 1.3, 0.7) if f.has("fly") else tint
+			tint = Color(0.7, 1.5, 0.6) if f.has("rot") else Color(1.7, 0.75, 0.75) if f.has("champ") else Color(1.6, 1.3, 0.7) if f.has("fly") else tint
 		var b: float = wrath.big(f)
 		part(f.k, f.p + Vector2(0, 2), Tune.FOES[f.k].w * b, 0, f.k != "drone", tint, Vector2(f.side, 1))
 		if f.has("champ"):
@@ -1710,14 +1738,14 @@ func draw_worm() -> void:
 		var a: float = ((pos if i == 0 else segs[i - 1]) - p).angle()
 		var flip := Vector2(1, -1.0 if cos(a) < 0 else 1.0)
 		if i == n - 1:
-			if up("tail"):
-				part("head_maw", p - Vector2.from_angle(a) * 8 * s, 48 * s, a + PI, false, heat_of(i, Color.WHITE), Vector2(1, -flip.y))
+			if up("tail") or maws.tail != "":
+				part(Kit.WORMS[maws.tail].head if maws.tail != "" else "head_maw", p - Vector2.from_angle(a) * 8 * s, 48 * s, a + PI, false, heat_of(i, Color.WHITE), Vector2(1, -flip.y))
 			else:
 				part("tail", p - Vector2.from_angle(a) * 4 * s, 40 * s, a, false, heat_of(i, Color.WHITE), flip)
 		else:
 			part(seg_art(i), p, 43 * s, a, false, heat_of(i, Color.WHITE), flip, 23 * s)
 	var bob := 1.0 + 0.06 * sin(now * 26) if running and combo > 0 else 1.0
-	part(form.head(), pos + Vector2.from_angle(ang) * 6 * s, 62 * s * bob, ang, false, heat_of(-1, Color(1.0, 0.7, 0.8) if safe > 0.1 or rage > 0 else Color(1.5, 1.15, 0.7) if heat > 0 else Color.WHITE), Vector2(1, -1.0 if cos(ang) < 0 else 1.0))
+	part(form.head() if classic else Kit.WORMS[worm].head, pos + Vector2.from_angle(ang) * 6 * s, 62 * s * bob, ang, false, heat_of(-1, Color(1.0, 0.7, 0.8) if safe > 0.1 or rage > 0 else Color(1.5, 1.15, 0.7) if heat > 0 else Color.WHITE), Vector2(1, -1.0 if cos(ang) < 0 else 1.0))
 	if running:
 		form.draw_marks()
 		if agony.on:
@@ -1756,7 +1784,7 @@ const CAR_W := [32.0, 34.0, 35.0, 36.0, 37.0, 37.0, 37.0, 32.0]
 
 func draw_mob(f: Dictionary) -> void:
 	var beat: float = now * 11 * f.v + f.p.x * 0.05
-	part("mob_%d" % f.n, f.p + Vector2(0, 2 - 3 * absf(sin(beat))), MOB_W[f.n], 0.09 * sin(beat) * f.side, true, Color(2.4, 2.4, 2.4) if f.hit > 0 else Color.WHITE, Vector2(f.side, 1))
+	part("mob_%d" % f.n, f.p + Vector2(0, 2 - 3 * absf(sin(beat))), MOB_W[f.n], 0.09 * sin(beat) * f.side, true, Color(2.4, 2.4, 2.4) if f.hit > 0 else Color(0.7, 1.5, 0.6) if f.has("rot") else Color.WHITE, Vector2(f.side, 1))
 
 func draw_folk(f: Dictionary) -> void:
 	var p := Vector2(f.x, stand_at(f.x) + 2)

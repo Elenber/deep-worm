@@ -335,28 +335,77 @@ func bite(p: Vector2, r: float, dmg: float, part: float, pause: float) -> Vector
 			if b.t > g.clock or near.distance_to(p) > r:
 				continue
 			hit += 1
-			b.t = g.clock + pause
-			var k: float = Tune.SOFT if g.map.sand and sunk(c, b) else 1.0
-			if b.armor:
-				if c.list[-1].armor:   # выше мягкого не осталось — броня лопается
-					for q in c.list:
-						q.armor = false
-					g.snd.play("boom", absf(c.x - g.pos.x))
-				else:
-					k = 0.9 if g.form.kind == "drill" else Tune.ARMOR
-			if b.k == 5 and shielded:
-				k = 0.0
-				g.shield_hit(near)
-			b.hp -= dmg / (g.wrath.wall() * g.tide.soft()) * k
-			if b.hp <= 0:
-				drop(c, i, part)
-			else:
+			if not chew(c, i, near, dmg, part, pause, shielded):
 				held += 1
-				if g.up("acid") > 0 and k > 0.9 and part > 0.8:
-					b.acid = g.power() * (0.3 + 0.15 * g.up("acid"))
-					c.still = false
-				g.chip(near.x, near.y, b.k)
 	return Vector2i(hit, held)
+
+## Бьёт один этаж. Возвращает, рухнул ли он.
+func chew(c: Dictionary, i: int, near: Vector2, dmg: float, part: float, pause: float, shielded: bool) -> bool:
+	var b: Dictionary = c.list[i]
+	b.t = g.clock + pause
+	var k: float = Tune.SOFT if g.map.sand and sunk(c, b) else 1.0
+	if b.armor:
+		if c.list[-1].armor:   # выше мягкого не осталось — броня лопается
+			for q in c.list:
+				q.armor = false
+			g.snd.play("boom", absf(c.x - g.pos.x))
+		else:
+			k = 0.9 if g.form.kind == "drill" else Tune.ARMOR
+	if b.k == 5 and shielded:
+		k = 0.0
+		g.shield_hit(near)
+	b.hp -= dmg / (g.wrath.wall() * g.tide.soft()) * k
+	if b.hp <= 0:
+		drop(c, i, part)
+		return true
+	if g.up("acid") > 0 and k > 0.9 and part > 0.8:
+		b.acid = g.power() * (0.3 + 0.15 * g.up("acid"))
+		c.still = false
+	g.chip(near.x, near.y, b.k)
+	return false
+
+## Режет всё, через что проходит отрезок: луч Лазера.
+func cut(a: Vector2, z: Vector2, r: float, dmg: float, pause: float) -> void:
+	if a.x > z.x:
+		var t := a
+		a = z
+		z = t
+	var shielded: bool = g.map.has("capital") and gens() > 0
+	var tilt: float = (z.y - a.y) / maxf(1.0, z.x - a.x)
+	for c in cols:
+		if c.list.is_empty() or c.x < a.x - BW / 2 or c.x > z.x + BW / 2:
+			continue
+		var y0: float = a.y + tilt * (clampf(c.x - BW / 2, a.x, z.x) - a.x)
+		var y1: float = a.y + tilt * (clampf(c.x + BW / 2, a.x, z.x) - a.x)
+		var up := minf(y0, y1) - r
+		var low := maxf(y0, y1) + r
+		for i in range(c.list.size() - 1, -1, -1):
+			var b: Dictionary = c.list[i]
+			if b.t <= g.clock and b.y > up and b.y - BH < low:
+				chew(c, i, Vector2(c.x, b.y - BH / 2), dmg, 0.8, pause, shielded)
+
+## Бьёт этажи между двумя кругами: фронт волны Эхолота. Возвращает номера задетых домов.
+func ring(p: Vector2, r0: float, r1: float, dmg: float) -> Dictionary:
+	var shielded: bool = g.map.has("capital") and gens() > 0
+	var seen := {}
+	for c in cols:
+		if absf(c.x - p.x) > r1:
+			continue
+		for i in range(c.list.size() - 1, -1, -1):
+			var b: Dictionary = c.list[i]
+			var at := Vector2(c.x, b.y - BH / 2)
+			var d := at.distance_to(p)
+			if d >= r0 and d < r1:
+				seen[c.house] = at
+				chew(c, i, at, dmg, 0.7, 0.1, shielded)
+	return seen
+
+## Дом рассыпается целиком; генераторы и дворец так не взять.
+func collapse(house: int, at: Vector2) -> void:
+	if crumble.any(func(q): return q.h == house) or not cols.any(func(c): return c.house == house and c.was < 4 and not c.list.is_empty()):
+		return
+	crumble.append({"h": house, "t": 0.12})
+	g.toppled(at, tall.get(house, 20))
 
 ## Едкая слюна на все этажи в круге.
 func douse(p: Vector2, r: float, a: float) -> void:
