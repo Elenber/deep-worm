@@ -102,7 +102,7 @@ func beast(k: String, c: Dictionary, p: Vector2) -> void:
 
 ## Глубина звереет вместе с городом.
 func tough() -> float:
-	return 1.0 + g.town_time / Tune.DEEP_TOUGH
+	return 1.0 + g.town_time / g.num("drag_out", 1.0) / Tune.DEEP_TOUGH
 
 func loose(far: bool) -> void:
 	for k in 12:
@@ -132,7 +132,12 @@ func step(dt: float) -> void:
 			continue
 		# рядом с пастью добыча летит сама: иначе вокруг неё можно кружить вечно
 		var pull: float = 4.5 if g.fuse.on("magnet") and q.k in ["ore", "heart"] else g.arms.pull()
-		if q.p.distance_to(g.pos) < 130.0 * scale() * pull + g.bite_r():
+		if not g.classic and q.k == "ore":   # самородок — та же руда
+			if g.ore.rush > 0:
+				q.p = q.p.move_toward(g.pos, 2600.0 * dt)
+			elif q.p.distance_to(g.pos) < g.ore.radius():
+				q.p = q.p.move_toward(g.pos, 320.0 * dt)
+		elif q.p.distance_to(g.pos) < 130.0 * scale() * pull + g.bite_r():
 			q.p = q.p.move_toward(g.pos, 420.0 * dt * (2.0 if pull > 1.0 else 1.0))
 		if q.p.distance_to(g.pos) < g.bite_r() + 16 * scale():
 			gems.remove_at(i)
@@ -173,7 +178,10 @@ func take(q: Dictionary) -> void:
 	match q.k:
 		"ore":
 			g.gain(6.0 * k)
-			g.learn(g.need() * g.num("ore", Tune.GEM.ore) * k * shine)
+			if g.classic:
+				g.learn(g.need() * Tune.GEM.ore * k * shine)
+			else:
+				g.ore.pay(g.need() * g.Kit.NUM.ore * k)
 			if g.up("gem"):
 				g.mend(5.0 * k)
 			gave = "самородок" + ("  ×2" if k > 1 else "")
@@ -190,8 +198,9 @@ func take(q: Dictionary) -> void:
 				gave = "кокон: новый уровень!"
 			else:
 				g.learn(g.need() * g.Kit.NUM.cocoon)
-				gave = "кокон: четверть уровня"
-	g.say(q.p + Vector2(0, -30), gave, tint(q.k), q.k in ["core", "cocoon"])
+				gave = "кокон: много опыта"
+	if g.ore.rush <= 0 or q.k != "ore":
+		g.say(q.p + Vector2(0, -30), gave, tint(q.k), q.k in ["core", "cocoon"])
 	g.burst(q.p, 14, tint(q.k), 260, true)
 	g.rings.append({"p": q.p, "l": 0.8, "r": 70.0 * scale()})
 	g.snd.play("unlock" if q.k == "cocoon" else "install", 0.0, 1.3)
@@ -304,7 +313,7 @@ func kill(b: Dictionary) -> void:
 	g.rec.acc.beasts += 1
 	g.goals.did("beasts")
 	g.tally.folk += 1
-	g.learn(g.need() * g.num(b.k, Tune.BEASTS[b.k].xp))
+	g.ore.earn(b.p, g.need() * g.num(b.k, Tune.BEASTS[b.k].xp), true)
 	g.swallow(b.p, Tune.BEASTS[b.k].food, RED, Tune.FOE_MEAL)
 	g.burst(b.p, 18, RED, 320)
 	g.snd.play("boom")

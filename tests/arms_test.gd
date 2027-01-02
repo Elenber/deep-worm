@@ -176,7 +176,7 @@ func run() -> void:
 	crawl(400, 30)
 	game.deep.gems = [{"p": game.pos + Vector2(200, 0), "k": "ore", "cave": {}}]
 	var got: int = game.deep.got
-	crawl(400, 25)
+	crawl(400, 60)
 	check(game.deep.got == got + 1, "третий ранг достаёт самородки")
 
 	fresh({"slime": 1})
@@ -286,11 +286,11 @@ func run() -> void:
 	game.xp = 0.0
 	game.deep.gems = [{"p": game.pos, "k": "cocoon", "cave": {}}]
 	game.deep.step(0.01)
-	check(game.level == 1 and absf(game.xp - game.need() * 0.25) < 1.0, "кокон — четверть уровня")
+	check(game.level == 1 and absf(game.xp - game.need() * 0.25 / 1.5) < 1.0, "кокон — шестая часть уровня")
 	game.xp = 0.0
 	game.add_foe("tank", game.pos.x, 0.0)
 	game.hurt(game.foes[0], 99.0)
-	check(game.xp > Tune.FOES.tank.food * 5.0, "за убитый танк хорошо платят: %.0f" % game.xp)
+	check(game.ore.worth() > Tune.FOES.tank.food * 5.0, "за убитый танк хорошо платят рудой: %.0f" % game.ore.worth())
 
 	# Агония
 	fresh({"thorn": 1})
@@ -477,7 +477,7 @@ func run() -> void:
 	var more: Array = [game.power(), game.hp_max(), game.pace(), game.arms.longer(), game.arms.pull()]
 	check(range(5).all(func(i): return more[i] > base[i]), "каждый хлам что-то даёт")
 	game.xp = 0.0; game.learn(100.0)
-	check(is_equal_approx(game.xp, 108.0), "Касса: +8% опыта")
+	check(is_equal_approx(game.xp, 72.0), "Касса: +8% опыта")
 
 	# индикация
 	fresh({"thorn": 1})

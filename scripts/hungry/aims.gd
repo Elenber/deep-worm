@@ -70,7 +70,7 @@ func main() -> Dictionary:
 		c.pic = "king"
 		var left: int = g.city.gens()
 		if left > 0:
-			c.merge({"t": "Съешь генераторы щита", "n": "%d / 3" % (3 - left), "sub": "Потом откроется дворец", "k": (3 - left) / 3.0}, true)
+			c.merge({"t": "Съешь генераторы щита", "n": "%d / 3" % (3 - left), "sub": "Потом откроется дворец" if g.classic else "Царь-червь выйдет через " + mmss(maxf(0, g.boss_at() - g.town_time)), "k": (3 - left) / 3.0}, true)
 		elif not g.boss.on:
 			c.merge({"t": "Разрушь дворец", "n": "%d%%" % floori(g.city.palace_gone() * 100), "sub": "Нужно 60%", "k": g.city.palace_gone() / 0.6}, true)
 		else:
@@ -88,8 +88,8 @@ func main() -> Dictionary:
 			if g.boss.on:
 				c.merge({"sub": "Она здесь! Бей в хвост", "k": 1.0 - g.boss.hp / g.boss.top, "c": RED}, true)
 			else:
-				var gap: float = Tune.BOSS_AT if g.boss.wakes == 0 else Tune.BOSS_EVERY
-				var wait: float = maxf(0, Tune.BOSS_AT + Tune.BOSS_EVERY * g.boss.wakes - g.town_time)
+				var gap: float = g.boss_at() if g.boss.wakes == 0 else Tune.BOSS_EVERY
+				var wait: float = maxf(0, g.boss_at() + Tune.BOSS_EVERY * g.boss.wakes - g.town_time)
 				c.sub = "Вылезет через " + mmss(wait) + ". Расти!"
 				c.k = 1.0 - wait / gap
 		"level":

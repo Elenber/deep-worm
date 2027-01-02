@@ -64,12 +64,12 @@ func leave() -> void:
 
 ## Насколько подросли стаи и вожаки: 0 — как в начале, 1 — в полную силу.
 func grown() -> float:
-	return 1.0 if chase else clampf((g.town_time - Tune.GROWN.at) / Tune.GROWN.time, 0.0, 1.0)
+	return 1.0 if chase else clampf((g.town_time / g.num("drag_out", 1.0) - Tune.GROWN.at) / Tune.GROWN.time, 0.0, 1.0)
 
 func step(dt: float) -> void:
 	if g.map.has("calm"):
 		return
-	anger = base + g.city.share() * Tune.ANGER_CITY + g.town_time / Tune.ANGER_TIME + late()
+	anger = base + g.city.share() * g.num("anger_city", Tune.ANGER_CITY) + g.town_time / g.num("anger_time", Tune.ANGER_TIME) + late()
 	if int(anger) > star:
 		star = int(anger)
 		if star < Tune.ANGER_SAY.size():
@@ -319,7 +319,7 @@ func harm(h: Dictionary, dmg: float) -> void:
 		g.killed += 1
 		g.agony.ate(2)
 		g.maws.ate("foe")
-		g.learn(Tune.HUNTER.food * g.num("kill", 0.0))
+		g.ore.earn(h.p, Tune.HUNTER.food * g.num("kill", 0.0), true)
 		g.swallow(h.p, Tune.HUNTER.food, RED, Tune.FOE_MEAL)
 		g.say(h.p + Vector2(0, -24), "червяк съеден", Color("#a6ed91"))
 		g.burst(h.p, 16, RED, 320)

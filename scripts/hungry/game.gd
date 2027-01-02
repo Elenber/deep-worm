@@ -8,6 +8,7 @@ const Kit := preload("res://scripts/hungry/kit.gd")
 const Arms := preload("res://scripts/hungry/arms.gd")
 const Agony := preload("res://scripts/hungry/agony.gd")
 const Maws := preload("res://scripts/hungry/maws.gd")
+const Ore := preload("res://scripts/hungry/ore.gd")
 const Bonus := preload("res://scripts/hungry/bonus.gd")
 const Events := preload("res://scripts/hungry/events.gd")
 const Form := preload("res://scripts/hungry/form.gd")
@@ -50,6 +51,7 @@ var fuse: Fuse
 var arms: Arms
 var agony: Agony
 var maws: Maws
+var ore: Ore
 var bonus: Bonus
 var rec: Record
 var lesson: Lesson
@@ -126,6 +128,8 @@ var roar_cd := 0.0
 var quill_cd := 0.0
 var hits := 0
 var won_now := false
+var news := ""             # какой город открылся за этот заход
+var win_t := 0.0           # босс мёртв: сколько секунд до конца захода
 var new_best := false
 var now := 0.0
 
@@ -171,6 +175,7 @@ func _ready() -> void:
 	arms = Arms.new(self)
 	agony = Agony.new(self)
 	maws = Maws.new(self)
+	ore = Ore.new(self)
 	bonus = Bonus.new(self)
 	rec = Record.new(self)
 	lesson = Lesson.new(self)
@@ -239,7 +244,16 @@ func best(i: int) -> float:
 
 ## Город открыт, когда выполнено условие предыдущего.
 func open(i: int) -> bool:
+	if not classic and i > 0 and Kit.TOWNS[i].open > 0 and int(save.get("tops", {}).get(str(i - 1), 0)) >= Kit.TOWNS[i].open:
+		return true
 	return i == 0 or int(save.wins.get(str(i - 1), 0)) > 0
+
+## Город, выбранный в логове. Закрытый или забытый — самый дальний открытый.
+func goal_town() -> int:
+	var i := int(save.get("town", -1))
+	if i >= 0 and i < Kit.TOWNS.size() and open(i):
+		return i
+	return range(Kit.TOWNS.size()).filter(open).max()
 
 func port_open() -> bool:
 	return open(1)
@@ -503,11 +517,24 @@ func gen_row(y: int) -> PackedByteArray:
 		row[x] = m
 	return row
 
+## Вынимает руду из круга породы, сама порода остаётся. Возвращает, сколько клеток.
+func mine(p: Vector2, r: int) -> int:
+	var cx := floori(p.x / C)
+	var cy := floori(p.y / C)
+	var n := 0
+	for y in range(maxi(0, cy - r), mini(GH, cy + r + 1)):
+		for x in range(maxi(0, cx - r), mini(GW, cx + r + 1)):
+			if grid[y * GW + x] == 4:
+				grid[y * GW + x] = 2
+				n += 1
+	dirty = dirty or n > 0
+	return n
+
 ## Выедает круг. Возвращает, сколько клеток руды попалось.
 func carve(p: Vector2, r: int) -> int:
 	var cx := floori(p.x / C)
 	var cy := floori(p.y / C)
-	var ore := 0
+	var found := 0
 	var at := PackedInt32Array()
 	var was := PackedByteArray()
 	for y in range(maxi(0, cy - r), mini(GH, cy + r + 1)):
@@ -519,7 +546,7 @@ func carve(p: Vector2, r: int) -> int:
 			if m == 0 or m == 5:
 				continue
 			if m == 4:
-				ore += 1
+				found += 1
 			grid[i] = 0
 			at.append(i)
 			was.append(2 if m == 4 else m)
@@ -533,7 +560,7 @@ func carve(p: Vector2, r: int) -> int:
 		scars.append({"t": clock + map.heal + 3.0 * up("sink"), "at": at, "m": was})
 		if map.sand:
 			city.wake(p.x - r * C - 20, p.x + r * C + 20)
-	return ore
+	return found
 
 ## Земля затягивает старые ходы: город остаётся на поверхности, а червю всегда есть откуда разогнаться.
 func heal() -> void:
@@ -581,6 +608,7 @@ func reset(from := 0) -> void:
 	arms.reset()
 	agony.reset()
 	maws.reset()
+	ore.reset()
 	bonus.reset()
 	enter_town()
 
@@ -593,13 +621,18 @@ func enter_town() -> void:
 	town_time = 0.0
 	passed = false
 	map = Tune.CITIES[town]
+	if not classic and town < Kit.TOWNS.size():   # один заход — один город: цель везде одна, босс
+		map = map.duplicate()
+		map.merge({"hp": Kit.TOWNS[town].hp, "late": [Kit.NUM.boss_at + 240.0, 60.0], "late_stays": false}, true)
+		if not map.has("capital"):
+			map.gate = {"k": "boss", "n": 1, "t": "Убей Матку охотников"}
 	gen_ground()
 	city.build()
 	vents.reset()
 	boss.reset()
 	lesson.reset()
 	events.reset()
-	wrath.reset(Tune.ANGER_START[town], wrath.anger)
+	wrath.reset(Tune.ANGER_START[town] if classic or map.has("calm") else Tune.ANGER_START[0], wrath.anger if classic else 0.0)
 	deep.reset()
 	bonus.place()
 	tide.reset()
@@ -626,6 +659,8 @@ func enter_town() -> void:
 	shell = up("skin") > 0
 	diving = false
 	won_now = false
+	win_t = 0.0
+	news = ""
 	new_best = false
 	slow = 0.0
 	for i in 50 if map.has("calm") else int(num("folk", 150) * right() / WW):
@@ -657,6 +692,9 @@ func right() -> float:
 
 ## Обычное начало захода. Кто ещё не прошёл деревни, начинает с них.
 func hunt() -> void:
+	if not classic and not Kit.TUTORIAL:   # червяк и город уже выбраны в логове
+		begin(goal_town())
+		return
 	if not port_open():
 		begin(Tune.VILLAGE if (classic or Kit.TUTORIAL) and not save.wins.has(str(Tune.VILLAGE)) else 0)
 	else:
@@ -682,7 +720,7 @@ func begin(from := 0) -> void:
 	town_from = from
 	rec.clear()
 	reset(from)
-	if Tune.HEAD_START[from] > 0:
+	if classic and Tune.HEAD_START[from] > 0:
 		# даём часть уровней, которые набрал бы по дороге
 		level += Tune.HEAD_START[from]
 		picks = level - 1
@@ -704,10 +742,36 @@ func finish(win := false) -> void:
 	won_now = win
 	rec.end("win" if win else "death" if hp <= 0 else "stop")
 	note_town(win)
-	save.food = int(save.food) + roundi(food * Tune.PAY)
+	save.food = int(save.food) + pay()
 	store()
 	snd.play("win" if win else "lose")
 	hud.show_den()
+
+## Сколько останется в логове после захода.
+func pay() -> int:
+	return roundi((food if classic else ore.got) * Tune.PAY)
+
+func boss_at() -> float:
+	return num("boss_at", Tune.BOSS_AT)
+
+## Дорос до уровня, с которым открывается следующий город.
+func note_level() -> void:
+	if classic or town >= Kit.TOWNS.size():
+		return
+	var id := str(town)
+	var next := town + 1
+	var was: bool = next >= Kit.TOWNS.size() or open(next)
+	if not save.has("tops"):
+		save.tops = {}
+	save.tops[id] = maxi(int(save.tops.get(id, 0)), level)
+	if not was and open(next):
+		town_news(next)
+
+func town_news(i: int) -> void:
+	news = Tune.CITIES[i].n
+	save.town = i   # в логове он уже выбран
+	hud.flash("Открыт город: %s!" % news, Color("#ffd58a"))
+	snd.play("unlock")
 
 func note_town(eaten: bool) -> void:
 	var id := str(town)
@@ -832,7 +896,7 @@ func goal_text() -> String:
 		var have := gate_have()
 		match map.gate.k:
 			"boss":
-				var wait: float = Tune.BOSS_AT + Tune.BOSS_EVERY * boss.wakes - town_time
+				var wait: float = boss_at() + Tune.BOSS_EVERY * boss.wakes - town_time
 				return map.gate.t + (": %d из %d" % [have, map.gate.n] if map.gate.n > 1 else "") + ("" if boss.on else " · %d:%02d" % [int(maxf(0, wait)) / 60, int(maxf(0, wait)) % 60])
 			"level":
 				return "Вырасти до %d уровня: сейчас %d" % [gate_need(), have]
@@ -946,6 +1010,7 @@ func step(dt: float) -> void:
 	fuse.step(dt)
 	arms.step(dt)
 	maws.step(dt)
+	ore.step(dt)
 	bonus.step(dt)
 	agony.step(dt)
 	for list in [bits, pops, rings]:
@@ -960,12 +1025,19 @@ func step(dt: float) -> void:
 		b.p += b.v * dt
 	if map.has("calm"):
 		hp = maxf(hp, 25)   # в деревнях не умирают
-	if hp <= 0 and not agony.on:
+	if win_t > 0:   # босс убит: руда слетается, и заход окончен
+		safe = 1.0
+		win_t -= dt
+		if win_t <= 0:
+			finish(true)
+	elif hp <= 0 and not agony.on:
 		finish()
+	elif not classic and boss.dead and not map.has("calm"):
+		triumph()
 	elif map.has("capital"):
 		if boss.dead:
 			finish(true)
-		elif not boss.on and city.palace_gone() >= 0.6 and city.gens() == 0:
+		elif not boss.on and (city.palace_gone() >= 0.6 and city.gens() == 0 or not classic and town_time >= boss_at()):
 			boss.wake(city.cols.filter(func(c): return c.house == palace_house())[5].x)
 	elif map.has("calm"):
 		if city.share() >= map.win and moving <= 0 and not choosing and lesson.ready_to_go():
@@ -979,7 +1051,7 @@ func step(dt: float) -> void:
 			level += 1
 			picks += 1
 			hud.flash("Матка мертва! +уровень")
-		var due: float = Tune.BOSS_AT + Tune.BOSS_EVERY * boss.wakes - town_time
+		var due: float = boss_at() + Tune.BOSS_EVERY * boss.wakes - town_time
 		if not boss.on and due < Tune.DUEL.warn and boss.warned == boss.wakes:
 			boss.warned += 1
 			hud.flash("Земля дрожит: близко Матка! Подлечись", Color("#ed629f"))
@@ -988,6 +1060,22 @@ func step(dt: float) -> void:
 			boss.wake(clampf(pos.x + (700 if pos.x < right() / 2 else -700), 200, right() - 200))
 		if not passed and gate_have() >= gate_need():
 			town_done()
+
+func triumph() -> void:
+	if agony.on:
+		agony.win()
+	hp = maxf(hp, 1.0)
+	win_t = 3.5
+	foes = []
+	shots = []
+	wrath.hunters = []
+	for i in 24:
+		ore.throw(boss.p, need() * 0.05)
+	ore.pull_all(4.0)
+	hud.flash(map.done, Color("#ffd58a"))
+	snd.play("win")
+	if town + 1 < Kit.TOWNS.size() and not open(town + 1):
+		town_news(town + 1)
 
 func move(dt: float) -> void:
 	var aim: Vector2 = aim_override if aim_override != null else get_global_mouse_position()
@@ -1003,9 +1091,11 @@ func move(dt: float) -> void:
 		var turn := (3.4 if boost else 4.4) / pow(s, 0.25) * (1.4 if up("grip") else 1.0)
 		ang += clampf(wrapf(want - ang, -PI, PI), -turn * dt, turn * dt)
 		vel = vel.lerp(Vector2.from_angle(ang) * fast, minf(1.0, 9 * dt))
-		var ore := carve(pos + Vector2.from_angle(ang) * 10 * s, ceili(4.0 * s))
-		if ore > 0:
-			gain(ore * 0.05 * (1.0 + 0.7 * up("ore")))
+		var veins := carve(pos + Vector2.from_angle(ang) * 10 * s, ceili(4.0 * s))
+		if veins > 0:
+			gain(veins * 0.05 * (1.0 + 0.7 * up("ore")))
+			if not classic:
+				self.ore.pay(veins * Kit.ORE.vein)
 		if randf() < 0.5:
 			burst(pos, 1, map.ground[1], 130)
 		quake_cd -= dt
@@ -1176,11 +1266,17 @@ func strike(p: Vector2, r: float, d: float, prey := 1.0) -> void:
 	deep.bite(p, r, d * prey)
 	wrath.bite(p, r, d * prey * ({"drill": 3.0}.get(form.kind, 1.0)) * (3.0 if form.path == "deep" else 1.0))
 
-func gain(n: float) -> void:
+## from — где съедено: в новой игре опыт оттуда разлетается рудой.
+func gain(n: float, from = null) -> void:
 	food += n
 	mass += n
 	mend(n * num("heal", Tune.HEAL) / (1.0 + level * Tune.HEAL_FADE) * (3.0 if up("feast") and hp < hp_max() * 0.34 else 1.0))
-	learn(n)
+	if classic:
+		learn(n)
+	elif from == null:
+		ore.pay(n)
+	else:
+		ore.earn(from, n)
 	var was := stage
 	stage = stage_of(size())
 	if stage > was:
@@ -1188,11 +1284,12 @@ func gain(n: float) -> void:
 
 ## Опыт без корма: самородки, жители глубины и цели растят уровень, но не лечат и не толстят.
 func learn(n: float) -> void:
-	xp += n * (1.0 + 0.03 * den("xp") + 0.08 * up("till")) * roast
+	xp += n * (1.0 + 0.03 * den("xp") + 0.08 * up("till")) * roast / num("slow", 1.0)
 	while xp >= need():
 		xp -= need()
 		level += 1
 		picks += 1
+		note_level()
 		mend(num("level_mend", 6))
 		rings.append({"p": pos, "l": 1.0, "r": 120.0 * size()})
 		snd.play("grow")
@@ -1220,7 +1317,7 @@ func swallow(p: Vector2, n: float, col: Color, meal := 1) -> void:
 		if meals >= meals_need():
 			meals = 0
 			dashes = mini(dash_max(), dashes + 1)
-	gain(n * combo_k() * tasty())
+	gain(n * combo_k() * tasty(), p)
 	fuse.ate()
 	agony.ate(1)
 	burst(p, 5, col, 220, true)
@@ -1254,7 +1351,7 @@ func ate_block(x: float, y: float, kind: int, part: float) -> void:
 		if up("chain") and later.size() < 12:
 			later.append({"t": clock + 0.08, "p": Vector2(x, y), "r": 24.0, "d": power() * 0.6, "quiet": true})
 	else:
-		gain(info.food * part * tasty())
+		gain(info.food * part * tasty(), Vector2(x, y))
 		agony.ate(1)
 		burst(Vector2(x, y), 5, map.walls[kind], 240, true)
 		snd.play("boom", pos.distance_to(Vector2(x, y)))
@@ -1303,7 +1400,7 @@ func hurt(f: Dictionary, d: float) -> void:
 		lesson.did(f.k)
 		agony.ate(2)
 		maws.ate("foe")
-		learn(Tune.FOES[f.k].food * num("kill", 0.0))
+		ore.earn(f.p, Tune.FOES[f.k].food * num("kill", 0.0), true)
 		if f.has("champ"):
 			wrath.champ_done(f)
 		elif f.has("fly"):
@@ -1432,6 +1529,9 @@ func step_shots(dt: float) -> void:
 func wound(d: float, p: Vector2, by := "", from = null) -> void:
 	if form.dash_t > 0:   # Таран в рывке неуязвим
 		return
+	if maws.feasting():   # в Обжорстве не ранить
+		burst(p, 2, Color("#ffd58a"), 200)
+		return
 	burst(p, 5, Color("#ed629f"), 200)
 	if safe > 0:
 		return
@@ -1454,6 +1554,8 @@ func wound(d: float, p: Vector2, by := "", from = null) -> void:
 		later.append({"t": clock + 0.05, "p": pos, "r": 130.0 * sqrt(size()), "d": power() * 1.8})
 	if form.kind == "drill" and not air:
 		d *= Tune.SKIN
+	if not classic:
+		d *= lerpf(Kit.GRACE.from, 1.0, minf(1.0, town_time / Kit.GRACE.time))
 	d *= num("hurt", 1.0) * (boss.hard() if by == boss.title() else wrath.hard()) * (1.0 - Tune.ARMOR_RANK * up("armor")) * (1.0 - 0.02 * den("dodge")) * (1.0 - 0.08 * up("rail"))
 	hp -= d
 	arms.count("hurt", d)
@@ -1503,6 +1605,8 @@ func step_sore(dt: float) -> void:
 		dying = false
 
 func heat_of(i: int, tint: Color) -> Color:
+	if maws.feasting() and (maws.left > 2.5 or fmod(now, 0.3) < 0.18):   # беснуется: по телу бегут волны, к концу мигает
+		tint = tint.lerp(Color(1.9, 1.25, 0.75), 0.55 + 0.45 * sin(now * 12 - i * 0.7))
 	return tint if not sore.has(i) else tint.lerp(Color(2.6, 0.7, 0.9), minf(1.0, sore[i] * 4.0))
 
 ## Рёв: раз в несколько секунд волна вокруг головы.
@@ -1580,6 +1684,8 @@ func _unhandled_key_input(e: InputEvent) -> void:
 	elif hud.menu.visible:
 		if e.keycode == KEY_ESCAPE and not hud.menu.main.visible:
 			hud.menu.back()
+	elif e.keycode in [KEY_ENTER, KEY_KP_ENTER] and hud.den.visible:
+		hunt()
 	elif e.keycode == KEY_ESCAPE and hud.den.visible:
 		hud.menu.open_main()
 	elif resting:
@@ -1682,6 +1788,7 @@ func _draw() -> void:
 	events.draw()
 	wrath.draw()
 	boss.draw()
+	ore.draw(x0, x1)
 	form.draw()
 	arms.draw_under(x0, x1)
 	draw_worm()

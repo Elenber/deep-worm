@@ -37,7 +37,7 @@ func run() -> void:
 			game.level = 45
 			game.picks = 44
 			game.mass = 12000.0
-			game.town_time = Tune.BOSS_AT - 10.0
+			game.town_time = game.boss_at() - 10.0
 		var goal = null
 		var steps := 0
 		var low := 1.0
@@ -98,6 +98,17 @@ func pick():
 		return {"x": big.p.x, "list": [{"y": big.p.y}]}
 	if game.boss.on:
 		return {"x": game.boss.tail().x, "list": [{"y": game.boss.tail().y}], "boss": true}
+	# руду рядом собирает, как сделал бы человек: пара секунд на неё, пара на дома
+	if not game.classic and int(game.clock / 2.0) % 2 == 0:
+		var rich = null
+		var rv := 0.0
+		for q in game.ore.list:
+			var d: float = q.p.distance_to(game.pos)
+			if q.t > 0.5 and d < 650 and q.n / (80.0 + d) > rv:
+				rv = q.n / (80.0 + d)
+				rich = q
+		if rich != null:
+			return {"x": rich.p.x, "list": [{"y": rich.p.y}], "ore": true}
 	var open: bool = game.map.has("capital") and game.city.gens() == 0
 	var bells := {}
 	if game.map.has("bells"):
@@ -112,7 +123,7 @@ func pick():
 	for c in game.city.cols:
 		if c.list.is_empty():
 			continue
-		if game.map.has("capital") and c.was != (5 if open else 4):
+		if game.map.has("capital") and (game.classic or game.level > 24) and c.was != (5 if open else 4):
 			continue
 		var b: Dictionary = c.list[-1]
 		var worth: float = c.list.size() * Tune.BLOCKS[b.k].food / maxf(1.0, b.max / game.power())
@@ -136,6 +147,8 @@ func dive(n: int) -> bool:
 		for q in game.bonus.nodes():
 			if q.p.distance_to(game.pos) < 1300:
 				node = q.p
+	if node == null and not game.classic and game.ore.find != null and game.hp > game.hp_max() * 0.5 and game.ore.find.distance_to(game.pos) < 2600:
+		node = game.ore.find
 	var down: bool = node != null or game.lesson.key() == "gem" or game.tide.phase in ["raid", "vein"] or game.goals.key in ["gems", "beasts", "nest", "cocoon"] or game.hp < game.hp_max() * 0.4
 	if not down or game.tide.under > 13 and game.tide.phase != "raid":
 		return false
@@ -172,6 +185,10 @@ func think(c, n: int) -> void:
 	# мало здоровья — отсиживается внизу и ест руду, как сделал бы человек
 	if not game.agony.on and game.hp < game.hp_max() * 0.35 and n % 900 < 420 and not game.air:
 		game.aim_override = Vector2(p.x + (400 if n % 1800 < 900 else -400), line + 420 + 120 * sin(n * 0.03))
+		game.boost_override = false
+		return
+	if c.has("ore"):
+		game.aim_override = Vector2(c.x, c.list[0].y)
 		game.boost_override = false
 		return
 	if c.has("boss"):

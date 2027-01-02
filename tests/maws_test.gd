@@ -65,8 +65,8 @@ func run() -> void:
 	check(game.maws.need() == Kit.FEAST.need[1], "дальше нужно больше")
 	feast("home")
 	check(game.maws.has("head", "gulp") and game.maws.options().is_empty(), "второго червяка нет: выросло и второе, больше нечему")
-	eat("home", 50)
-	check(game.maws.full == 0.0, "пасть выросла целиком — сытость не копится")
+	feast("home")
+	check(game.maws.feasts == 3 and game.maws.ups.size() == 2, "пасть выросла целиком, а Обжорство всё равно приходит")
 	fresh({"thorn": 1})
 	game.maws.diet = {"folk": 80.0, "home": 10.0}
 	sate()
@@ -77,10 +77,20 @@ func run() -> void:
 	sate()
 	game.boss.on = true
 	eat("home", 1)
-	check(not game.maws.feasting() and game.maws.ready, "при Матке Обжорство ждёт")
+	check(game.maws.feasting(), "против Матки Обжорство тоже можно")
 	game.boss.on = false
-	eat("home", 1)
 	game.safe = 0.0
+	game.wound(99999.0, game.pos, "проверка")
+	check(game.hp > 0 and not game.agony.on, "в Обжорстве не ранить")
+	var run: float = game.maws.speed()
+	check(run > 1.3, "и ползёт быстрее")
+	var foe := hunter(game.segs[4])
+	game.maws.rave_cd = 0.0
+	game.maws.rave(0.016)
+	check(foe.hp < 1000.0, "кусает всё тело")
+	game.maws.left = 0.0
+	game.maws.feasts = 0
+	sate()
 	game.wound(99999.0, game.pos, "проверка")
 	check(game.agony.on and not game.maws.feasting() and game.maws.ready, "Агония перебивает, сытость не пропадает")
 	game.agony.win()

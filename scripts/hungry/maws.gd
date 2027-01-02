@@ -1,6 +1,7 @@
 extends RefCounted
 ## Пасть растёт от еды, отдельно от уровней и оружия. Съеденное пастью копит сытость; набралась —
-## начинается Обжорство: несколько секунд пасть раздута, и чем в это время питаешься, тем она и становится.
+## начинается Обжорство: червь беснуется, быстр и неуязвим, пасть раздута. Чем в это время питаешься, тем она и становится.
+## Когда расти больше некуда, сытость копится дальше, и Обжорство приходит просто так.
 ## Порядок: своя пасть, вторая на хвосте (когда открыт ещё один червяк), её улучшение, срастание. Данные — в kit.gd.
 
 const Kit := preload("res://scripts/hungry/kit.gd")
@@ -65,10 +66,10 @@ func ate(kind: String) -> void:
 		taste[kind] = taste.get(kind, 0.0) + n
 		return
 	if ready:
-		if not g.boss.on and not g.agony.on:   # при Матке и в агонии не до того
+		if not g.agony.on:
 			begin()
 			taste[kind] = n
-	elif not options().is_empty():
+	else:
 		full += n
 
 func need() -> float:
@@ -110,9 +111,12 @@ func begin() -> void:
 	left = Kit.FEAST.sec
 	taste = {}
 	g.hud.flash("ОБЖОРСТВО!", PINK)
-	g.rings.append({"p": g.pos, "l": 1.2, "r": 240.0})
-	g.shake = 10
-	g.snd.play("grow")
+	for r in [240.0, 380.0]:
+		g.rings.append({"p": g.pos, "l": 1.2, "r": r})
+	g.burst(g.pos, 30, PINK, 460)
+	g.shake = 16
+	g.slow = 0.25
+	g.snd.play("bigboom")
 	g.rec.note("feast", {"of": choice})
 
 ## Агония перебивает: Обжорство начнётся заново, когда всё успокоится.
@@ -132,7 +136,7 @@ func score(k: String, eaten: Dictionary) -> float:
 ## Кто побеждает сейчас. Ничью решает то, что ел весь заход.
 func leader() -> String:
 	if choice.size() < 2:
-		return choice[0]
+		return "" if choice.is_empty() else choice[0]
 	var a := score(choice[0], taste)
 	var b := score(choice[1], taste)
 	if is_equal_approx(a, b):
@@ -142,15 +146,19 @@ func leader() -> String:
 
 func finish() -> void:
 	var k := leader()
+	left = 0.0
+	full = 0.0
+	feasts += 1
+	g.safe = 1.0
+	if k == "":   # расти некуда: просто отбесился
+		g.hud.flash("Отпустило")
+		return
 	if k.begins_with("tail_"):
 		tail = k.trim_prefix("tail_")
 	elif k.begins_with("fuse_"):
 		fused = k.trim_prefix("fuse_")
 	else:
 		ups[("head_" if missing("head").has(k) and (tail == "" or missing("head").size() == Kit.MAWS[g.worm].size()) else "tail_") + k] = true
-	left = 0.0
-	full = 0.0
-	feasts += 1
 	g.rec.note("maw", {"k": k, "taste": taste})
 	g.hud.flash("Пасть выросла: %s!" % card(k).n, GOLD)
 	for r in [180.0, 300.0]:
@@ -165,7 +173,7 @@ func hint() -> String:
 	if not ready and left <= 0:
 		return ""
 	var bits: Array = choice.map(func(k): return "%s → %s" % [", ".join(card(k).get("food", {}).keys().map(func(f): return SAY[f])), card(k).n] if card(k).has("food") and choice.size() > 1 else card(k).n + ": " + card(k).d)
-	return ("Ты сыт! Укуси, и начнётся Обжорство. " if ready else "Обжорство! ") + "   ·   ".join(bits)
+	return ("Ты сыт! Укуси, и начнётся Обжорство. " if ready else "Обжорство: тебя не ранить! ") + "   ·   ".join(bits)
 
 # ---------- поправки к укусу ----------
 func reach() -> float:
@@ -176,7 +184,7 @@ func swell() -> float:
 	return 1.0 + (Kit.FEAST.wide - 1.0) * clampf(minf(left, Kit.FEAST.sec - left + 0.1) * 3.0, 0, 1)
 
 func bite_k(place: String) -> float:
-	return 1.5 if has(place, "mill") else 1.0
+	return (1.5 if has(place, "mill") else 1.0) * (Kit.FEAST.jaw if left > 0 else 1.0)
 
 ## Во сколько раз больнее охотникам и жителям глубины.
 func prey_k(place: String) -> float:
@@ -184,10 +192,10 @@ func prey_k(place: String) -> float:
 
 ## Сколько скорости остаётся на прочном этаже.
 func drag(k: float) -> float:
-	return lerpf(k, 1.0, 0.5) if has("head", "mill") else k
+	return 1.0 if left > 0 else lerpf(k, 1.0, 0.5) if has("head", "mill") else k
 
 func speed() -> float:
-	return 1.15 if not g.classic and g.worm == "drill" and not g.air else 1.0
+	return (1.15 if not g.classic and g.worm == "drill" and not g.air else 1.0) * (Kit.FEAST.fast if left > 0 else 1.0)
 
 # ---------- каждый кадр ----------
 func step(dt: float) -> void:
@@ -195,16 +203,35 @@ func step(dt: float) -> void:
 		return
 	if left > 0:
 		left -= dt
+		rave(dt)
 		if left <= 0:
 			finish()
-	elif not ready and full >= need() and not g.boss.on and not g.agony.on and g.moving <= 0:
+	elif not ready and full >= need() and not g.agony.on and g.moving <= 0:
 		choice = options()
-		if not choice.is_empty():
-			ready = true
-			g.snd.play("alarm", 300.0, 1.4)
+		ready = true
+		g.snd.play("alarm", 300.0, 1.4)
 	chewing = true
 	chew(dt)
 	chewing = false
+
+var rave_cd := 0.0
+
+## В Обжорстве кусает всё тело.
+func rave(dt: float) -> void:
+	rave_cd -= dt
+	if rave_cd > 0:
+		return
+	rave_cd = 0.15
+	var r: float = 26.0 * g.size()
+	var pts: Array = []
+	for i in range(0, g.segs.size(), 2):
+		pts.append(g.segs[i])
+		if randf() < 0.25:
+			g.burst(g.segs[i], 1, PINK, 160)
+	var touch := func(p: Vector2, pad: float) -> bool:
+		return pts.any(func(q): return q.distance_squared_to(p) < (r + pad) * (r + pad))
+	g.arms.sweep(touch, g.power() * Kit.FEAST.body)
+	g.arms.gather(touch)
 
 func chew(dt: float) -> void:
 	cd -= dt

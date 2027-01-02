@@ -46,7 +46,7 @@ func wake(x: float) -> void:
 	p = Vector2(x, g.line_at(x) + 620)
 	v = Vector2(0, -200)
 	a = -PI / 2
-	top = Tune.BOSS.hp * (1.0 + Tune.BOSS_MORE * wakes) * (4.0 if g.map.has("capital") else 1.0)
+	top = Tune.BOSS.hp * g.num("boss_hp", 1.0) * (1.0 + Tune.BOSS_MORE * wakes) * (4.0 if g.map.has("capital") else 1.0)
 	wakes += 1
 	hp = top
 	mad = false
@@ -184,7 +184,7 @@ func bite(at: Vector2, r: float, d: float) -> void:
 	hit = 0.1
 	# за один укус не больше CHUNK: даже переросший червь не съест его за пять секунд
 	# выдохшийся открыт: укус вдвое глубже
-	var chunk: float = Tune.BOSS.king if g.map.has("capital") else Tune.BOSS.chunk
+	var chunk: float = Tune.BOSS.king if g.map.has("capital") else Tune.BOSS.chunk * g.num("boss_chunk", 1.0)
 	hp -= minf(d * k * 1.6, top * chunk * 2.0) if mode == "tired" else minf(d * k, top * chunk)
 	if not mad and hp > 0 and hp < top * 0.5:
 		mad = true

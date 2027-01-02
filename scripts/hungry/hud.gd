@@ -25,6 +25,8 @@ var purse: Label
 var how: Label
 var den_box: HBoxContainer
 var worm_box: HBoxContainer      # выбор червяка
+var town_box: HBoxContainer      # выбор города
+var steps: Array = []            # подписи «1. Кем» и «2. Куда»
 var choice: Control
 var choice_row: HBoxContainer
 var choice_title: Label
@@ -90,16 +92,27 @@ func setup(game) -> void:
 	col.add_child(den_box)
 	for k in Tune.DEN:
 		den_box.add_child(card(k))
+	steps = [text("", 18, INK), text("", 18, INK)]
+	col.add_child(steps[0])
 	worm_box = HBoxContainer.new()
 	worm_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	worm_box.add_theme_constant_override("separation", 10)
 	col.add_child(worm_box)
+	col.add_child(steps[1])
+	town_box = HBoxContainer.new()
+	town_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	town_box.add_theme_constant_override("separation", 8)
+	col.add_child(town_box)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 12)
 	col.add_child(row)
 	go = button("На охоту", 26, true)
 	go.custom_minimum_size = Vector2(300, 60)
+	# дышит, чтобы было видно: дальше жать сюда
+	var beat := go.create_tween().set_loops()
+	beat.tween_property(go, "self_modulate", Color(1.22, 1.22, 1.22), 0.55).set_trans(Tween.TRANS_SINE)
+	beat.tween_property(go, "self_modulate", Color.WHITE, 0.55).set_trans(Tween.TRANS_SINE)
 	go.pressed.connect(func(): g.hunt())
 	row.add_child(go)
 	var home := button("Меню", 17)
@@ -176,7 +189,7 @@ func setup(game) -> void:
 		g.finish()
 		menu.open_main())
 	pc.add_child(home2)
-	pc.add_child(text("Заход закончится, корм за него останется", 14, DIM))
+	pc.add_child(text("Заход закончится, корм за него останется" if g.classic else "Заход закончится, руда за него останется", 14, DIM))
 	pause.visible = false
 
 	menu = preload("res://scripts/hungry/menu.gd").new()
@@ -238,7 +251,7 @@ func paint(b: Button, main: bool) -> void:
 func card(k: String) -> Button:
 	var u: Dictionary = Tune.DEN[k]
 	var b := button("", 14)
-	b.custom_minimum_size = Vector2(176, 128)
+	b.custom_minimum_size = Vector2(176, 128 if g.classic else 112)
 	b.pressed.connect(func():
 		if g.buy(k):
 			refresh())
@@ -406,12 +419,13 @@ func parent_of(f: String) -> String:
 	return ""
 
 ## Открытка города: небо, дома и земля его цветами.
-func postcard(i: int) -> Control:
+func postcard(i: int, h := 120.0) -> Control:
 	var m: Dictionary = Tune.CITIES[i]
 	var c := Control.new()
-	c.custom_minimum_size = Vector2(0, 120)
+	c.custom_minimum_size = Vector2(0, h)
 	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	c.draw.connect(func():
+		c.draw_set_transform(Vector2.ZERO, 0, Vector2(1, h / 120.0))
 		var w := c.size.x
 		var a: Color = m.sky[0]
 		var b: Color = m.sky[1]
@@ -445,7 +459,7 @@ func refresh() -> void:
 		cards[k].b.disabled = not ok
 		cards[k].foot.text = "●".repeat(lvl) + "○".repeat(mx - lvl) + ("" if lvl >= mx else "  %d" % g.price(k))
 		cards[k].foot.add_theme_color_override("font_color", ACC if ok or lvl >= mx else DIM)
-	purse.text = "Корм: %d" % int(g.save.food)
+	purse.text = ("Корм: %d" if g.classic else "Руда: %d") % int(g.save.food)
 	show_worms()
 
 func show_den() -> void:
@@ -464,7 +478,7 @@ func show_den() -> void:
 	if not fresh:
 		result.text = towns()
 		if g.clock > 0:
-			title.text = "Столица съедена!" if g.won_now else ("Тебя добили %s" % g.hurt_by if g.hurt_by != "" and g.hp <= 0 else "Заход окончен")
+			title.text = ("Столица съедена!" if g.classic else g.map.done) if g.won_now else ("Тебя добили %s" % g.hurt_by if g.hurt_by != "" and g.hp <= 0 else "Заход окончен")
 			var bits: Array = [g.map.n, "целей: %d" % g.goals.done, "время %d:%02d" % [int(g.clock) / 60, int(g.clock) % 60], "уровень %d" % g.level, Tune.NAMES[g.stage]]
 			if g.killed > 0:
 				bits.append("съедено охотников: %d" % g.killed)
@@ -472,7 +486,7 @@ func show_den() -> void:
 				bits.append("рекорд!")
 			if g.won_now:
 				bits.pop_front()
-			result.text = ("Царь-червь мёртв, защищать город больше некому.\nТы свернулся под руинами и впервые за всю жизнь уснул сытым.\n" if g.won_now else "") + "   ·   ".join(bits) + "\nкорм +%d" % roundi(g.food * Tune.PAY) + teaser()
+			result.text = ("Царь-червь мёртв, защищать город больше некому.\nТы свернулся под руинами и впервые за всю жизнь уснул сытым.\n" if g.won_now and g.map.has("capital") else "") + "   ·   ".join(bits) + ("\nкорм +%d" if g.classic else "\nруда +%d") % g.pay() + ("\nОткрыт город: %s!" % g.news if g.news != "" else "") + teaser()
 			go.text = "Ещё раз"
 	refresh()
 
@@ -488,7 +502,9 @@ func teaser() -> String:
 
 ## Червяки: кем охотиться. Закрытый виден тенью, с условием и счётом.
 func show_worms() -> void:
-	worm_box.visible = not g.classic
+	var on: bool = not g.classic and int(g.save.runs) > 0   # в самый первый раз выбирать не из чего
+	for q in steps + [worm_box, town_box]:
+		q.visible = on
 	for c in worm_box.get_children():
 		worm_box.remove_child(c)
 		c.queue_free()
@@ -499,14 +515,15 @@ func show_worms() -> void:
 		var u: Dictionary = Kit.WORMS[w]
 		var open: bool = g.arms.unlocked(w)
 		var b := button("", 14)
-		b.custom_minimum_size = Vector2(330, 86)
+		b.custom_minimum_size = Vector2(350, 98)
 		b.disabled = not open
 		b.add_theme_stylebox_override("normal", style(Color("#2d3258") if w == now else PANEL, ACC if w == now else EDGE))
 		b.pressed.connect(func():
 			g.save.worm = w
 			g.store()
 			g.snd.play("click")
-			show_worms())
+			show_worms()
+			nudge())
 		var h := HBoxContainer.new()
 		h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 10)
 		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -527,6 +544,55 @@ func show_worms() -> void:
 			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			v.add_child(l)
 		worm_box.add_child(b)
+	show_towns()
+	steps[0].text = "1. Кем охотиться"
+	steps[1].text = "2. Какой город есть"
+	if on:
+		go.text = "Поползли!  %s → %s" % [Kit.WORMS[now if g.arms.unlocked(now) else "gulper"].n, Tune.CITIES[g.goal_town()].n]
+		go.custom_minimum_size.x = 520
+
+## Выбор сделан: кнопка подпрыгивает.
+func nudge() -> void:
+	go.pivot_offset = go.size / 2
+	var t := go.create_tween()
+	t.tween_property(go, "scale", Vector2(1.08, 1.12), 0.09)
+	t.tween_property(go, "scale", Vector2.ONE, 0.16).set_trans(Tween.TRANS_BACK)
+
+## Города: открытые, выбранный и закрытые с условием и счётом.
+func show_towns() -> void:
+	for c in town_box.get_children():
+		town_box.remove_child(c)
+		c.queue_free()
+	if g.classic:
+		return
+	var now: int = g.goal_town()
+	for i in Kit.TOWNS.size():
+		var open: bool = g.open(i)
+		var b := button("", 14)
+		b.custom_minimum_size = Vector2(212, 128)
+		b.disabled = not open
+		b.add_theme_stylebox_override("normal", style(Color("#2d3258") if i == now else PANEL, ACC if i == now else EDGE))
+		b.pressed.connect(func():
+			g.save.town = i
+			g.store()
+			g.snd.play("click")
+			show_worms()
+			nudge())
+		var v := column(b)
+		v.add_theme_constant_override("separation", 1)
+		var view := postcard(i, 52)
+		view.modulate = Color.WHITE if open else Color(0.25, 0.26, 0.36)
+		v.add_child(view)
+		v.add_child(text(Tune.CITIES[i].n, 15, INK if open else DIM))
+		var won := int(g.save.wins.get(str(i), 0)) > 0
+		var want: int = Kit.TOWNS[i].open
+		var foot: String = "Открыть: " + Kit.TOWNS[i].get("t", "") if not open else "пройден" if won else "лучший заход %d:%02d" % [int(g.best(i)) / 60, int(g.best(i)) % 60] if g.best(i) > 0 else "ещё не был"
+		var l := text(foot, 12, Color("#ffd58a") if not open else ACC if won else DIM)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(l)
+		if not open and want > 0 and g.open(i - 1):
+			v.add_child(text("сейчас %d из %d" % [int(g.save.get("tops", {}).get(str(i - 1), 0)), want], 12, DIM))
+		town_box.add_child(b)
 
 ## Какие города уже пройдены.
 func towns() -> String:
@@ -636,7 +702,7 @@ func draw_bar() -> void:
 	var n: int = g.stage
 	bar.draw_rect(Rect2(x - 4, 48, wd + 8, 14), BG)
 	bar.draw_rect(Rect2(x, 51, wd * clampf(g.xp / g.need(), 0, 1), 8), Color("#ffd58a"))
-	put("Уровень %d · %s%s" % [g.level, Tune.NAMES[n], " · " + g.form.title() if g.form.kind != "" else ""], x, 82, wd, 17, INK)
+	put("Уровень %d · %s%s" % [g.level, Tune.NAMES[n], " · " + g.form.title() if g.form.kind != "" else "" if g.classic else " · руда %d" % g.pay()], x, 82, wd, 17, INK)
 	var y := 106.0
 	aims.intro()
 	var to = g.goals.mark()
@@ -803,7 +869,7 @@ func draw_kit() -> void:
 
 ## Под местами — пасти: своя и на хвосте, точки — улучшения. Ниже сытость: полна — начнётся Обжорство.
 func draw_maws() -> void:
-	if not g.maws.options().is_empty():
+	if true:
 		var at := Vector2(22, 58 + Kit.SLOTS * 36 + 44)
 		var k: float = 1.0 if g.maws.ready or g.maws.feasting() else clampf(g.maws.full / g.maws.need(), 0, 1)
 		bar.draw_rect(Rect2(at - Vector2(2, 2), Vector2(92, 12)), BG)
@@ -869,6 +935,11 @@ func draw_finds(x: float, y: float, k: float) -> void:
 			bar.draw_circle(at, 6.0 + sin(g.now * 5), Color("#a8e6f0"))
 		elif sense and q.k == "cocoon":
 			bar.draw_circle(at + Vector2(0, 20), 2.5, Color("#ffd58a"))
+	if g.ore.find != null:
+		var at := Vector2(x + g.ore.find.x * k, y - 24)
+		bar.draw_circle(at, 11 + sin(g.now * 5) * 1.5, Color("#ffd58a"))
+		bar.draw_circle(at, 9, BG)
+		bar.draw_texture_rect(Art.tex("junk_magnet"), Rect2(at - Vector2(8, 8), Vector2(16, 16)), false)
 	for p in g.bonus.holes:
 		bar.draw_arc(Vector2(x + p.x * k, y - 4), 5, 0, TAU, 14, Color("#a8e6f0"), 2)
 

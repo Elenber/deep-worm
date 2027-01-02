@@ -141,7 +141,7 @@ func open_main() -> void:
 	play.visible = begun
 	hud.paint(fresh, not begun)
 	score.visible = begun
-	score.text = "Корм: %d   ·   %s" % [int(g.save.food), hud.towns()]
+	score.text = ("Корм: %d   ·   %s" if g.classic else "Руда: %d   ·   %s") % [int(g.save.food), hud.towns()]
 	show_page(main)
 
 func open_opts(paused: bool) -> void:
