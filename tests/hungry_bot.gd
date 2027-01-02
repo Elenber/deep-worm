@@ -1,7 +1,7 @@
 extends SceneTree
 ## Бот «Прожорливого»: играет заходы целиком, способности берёт наугад, в логове тратит всё.
 ## Печатает строку на каждую минуту и итог захода.
-## godot --headless --path . -s tests/hungry_bot.gd -- <сколько заходов> [номер города, 0 — с начала] [форма] [путь] [den5 — логово 5-й ступени] [late — сразу к Матке] [stay — не уходить из пройденного города] [classic — прежняя игра с органами] [all — всё оружие открыто]
+## godot --headless --path . -s tests/hungry_bot.gd -- <сколько заходов> [номер города, 0 — с начала] [форма] [путь] [den5 — логово 5-й ступени] [late — сразу к Матке] [stay — не уходить из пройденного города] [classic — прежняя игра с органами] [all — всё оружие открыто] [hard — тяжёлый режим]
 
 const Tune := preload("res://scripts/hungry/tune.gd")
 var game
@@ -28,6 +28,9 @@ func run() -> void:
 		if a.begins_with("meta"):   # доля апгрейдов: meta30 — куплено 30%
 			game.save.meta = {}
 			for k in game.Kit.META: game.save.meta[k] = int(game.Kit.META[k].max * int(a.trim_prefix("meta")) / 100.0)
+		if a == "hard":   # тяжёлый режим
+			game.save.want_hard = true
+			for i in game.Kit.LINE: game.save.wins[str(i)] = 1
 		if game.Kit.WORMS.has(a):
 			game.save.worm = a
 		if a.begins_with("den"):   # логово, прокачанное до этой ступени

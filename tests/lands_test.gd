@@ -266,9 +266,55 @@ func run() -> void:
 	check(Kit.LINE.map(func(t): return game.hud.nest.things(t).size()) == [7, 5, 4, 4, 3, 2, 2, 1, 1, 1], "новых вещей всё меньше: %s" % [Kit.LINE.map(func(t): return game.hud.nest.things(t).size())])
 	game.finish()
 	game.hud.nest.show_tab(0)
-	for i in 3:
+	for i in 2:
 		game.hud.nest.page = i
 		game.hud.nest.fill_hunt()
-		check(game.hud.nest.town_box.get_child_count() == [5, 5, 6][i], "страница городов %d" % (i + 1))
+		check(game.hud.nest.town_box.get_child_count() == [10, 6][i], "страница городов %d" % (i + 1))
+
+	# ---------- тяжёлый режим ----------
+	game.save.wins = {}
+	game.save.hard = {}
+	game.save.want_hard = true
+	fresh(0)
+	check(not game.hard, "пока босс жив, тяжёлого режима нет")
+	var calm: Array = [game.pace(), game.boss_at(), game.boss.hold(), game.wrath.tough()]
+	game.ore.got = 100000.0
+	var pay: int = game.pay()
+	game.save.wins = {"0": 1}
+	fresh(0)
+	check(game.hard, "босс убит — режим включился")
+	check(game.pace() > calm[0] and game.boss_at() < calm[1] and game.boss.hold() > calm[2] and game.wrath.tough() > calm[3], "червь быстрее, босс раньше и крепче, враги живучее")
+	game.ore.got = 100000.0
+	check(absf(game.pay() / float(pay) - Kit.HARD.pay) < 0.05, "руда в логове дороже: %d против %d" % [game.pay(), pay])
+	game.town_time = 300.0
+	game.wrath.step(0.001)
+	var wild: float = game.wrath.anger
+	game.hard = false
+	game.wrath.step(0.001)
+	check(wild > game.wrath.anger + 0.5, "злость растёт быстрее: %.1f против %.1f" % [wild, game.wrath.anger])
+	fresh(1)
+	check(not game.hard, "в городе с живым боссом — обычный заход")
+	fresh(int(Kit.SECRETS[0]))
+	check(not game.hard, "в секретных уровнях тяжёлого режима нет")
+	fresh(0)
+	game.town_time = 700.0
+	game.finish(true)
+	check(game.hard_won(0) and game.best(0, true) == 700.0 and game.best(0) != 700.0, "победа и время записаны отдельно")
+	var end_id: int = Kit.SECRETS.filter(func(i): return Kit.TOWNS[i].secret.k == "hard")[0]
+	for i in Kit.LINE: game.save.wins[str(i)] = 1
+	for i in Kit.LINE.slice(1, 9): game.save.hard[str(i)] = 1
+	check(not game.open(end_id), "девять из десяти: Бесконечный закрыт")
+	fresh(Kit.LINE[9])
+	game.triumph()
+	check(game.news == Tune.CITIES[end_id].n, "последняя победа объявляет Бесконечный город")
+	game.finish(true)
+	check(game.open(end_id) and game.goal_town() == end_id, "и открывает его")
+	game.hud.nest.show_tab(0)
+	check(not game.hud.nest.hard_b.visible, "для секретного переключателя нет")
+	game.save.town = 0
+	game.hud.nest.fill_hunt()
+	check(game.hud.nest.hard_b.visible and game.hud.nest.go_say.text.contains("тяжёлый"), "для Окраины есть, и на кнопке видно")
+	game.hud.nest.hard_b.pressed.emit()
+	check(not game.want_hard(0), "выключается")
 	print("Готово, ошибок: %d" % bad)
 	quit(bad)

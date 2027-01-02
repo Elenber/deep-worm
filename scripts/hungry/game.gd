@@ -88,6 +88,7 @@ var picks := 0            # сколько выборов ещё не сдела
 var prize := 0            # из них добыча вожака: орган растёт сразу на два ранга
 var offer: Array = []
 var choosing := false
+var hard := false         # этот заход — в тяжёлом режиме
 var resting := false     # открыт экран итогов между городами
 var tally := {}          # счёт по текущему городу для этого экрана
 var swaps := 0            # перевыборы
@@ -249,8 +250,22 @@ func load_save() -> void:
 		save.erase("mute")
 
 ## Сколько секунд продержался в городе лучший заход.
-func best(i: int) -> float:
-	return float(save.get("times", {}).get(str(i), 0.0))
+func best(i: int, tough := false) -> float:
+	return float(save.get("hard_times" if tough else "times", {}).get(str(i), 0.0))
+
+## Тяжёлый режим есть у обычных городов, и только после победы.
+func can_hard(i: int) -> bool:
+	return not classic and Kit.LINE.has(i) and int(save.wins.get(str(i), 0)) > 0
+
+func want_hard(i: int) -> bool:
+	return can_hard(i) and bool(save.get("want_hard", false))
+
+func hard_won(i: int) -> bool:
+	return save.get("hard", {}).has(str(i))
+
+## Поправка тяжёлого режима, в обычном — единица.
+func hard_k(k: String) -> float:
+	return Kit.HARD[k] if hard else 1.0
 
 ## Город открыт, когда выполнено условие предыдущего.
 func open(i: int) -> bool:
@@ -532,7 +547,7 @@ func power() -> float:
 	return Tune.POWER[stage] * (1.0 + 0.5 * up("jaws")) * (1.33 if rage > 0 else 1.0) * (1.5 if heat > 0 else 1.0) * (1.0 + 0.03 * den("bite")) * (1.0 + Tune.LEVEL_BITE * level) * form.strength() * arms.force() * (1.0 if classic else maws.might())
 
 func pace() -> float:
-	return 330.0 * pow(size(), 0.45) * (1.0 + 0.07 * (up("speed") + up("turbine"))) * (1.0 + 0.02 * den("pace") + meta("pace")) * (1.33 if rage > 0 else 1.0)
+	return 330.0 * pow(size(), 0.45) * (1.0 + 0.07 * (up("speed") + up("turbine"))) * (1.0 + 0.02 * den("pace") + meta("pace")) * (1.33 if rage > 0 else 1.0) * hard_k("worm")
 
 func dash_max() -> int:
 	return 1 + int(up("leap") > 0) + int(up("leap") > 3)
@@ -666,6 +681,7 @@ func heal() -> void:
 ## Новый заход с нуля.
 func reset(from := 0) -> void:
 	town = from
+	hard = want_hard(from)
 	clock = 0.0
 	heat = 0.0
 	wrath.anger = 0.0
@@ -712,7 +728,7 @@ func enter_town() -> void:
 	map = Tune.CITIES[town]
 	if not classic and Kit.known(town):   # один заход — один город: цель везде одна, босс
 		map = map.duplicate()
-		map.merge({"hp": Kit.TOWNS[town].hp, "late": [Kit.TOWNS[town].get("at", Kit.NUM.boss_at) + 240.0, 60.0] if not map.has("arena") else [9e9, 60.0], "late_stays": false, "rule": Kit.TOWNS[town].get("rule", map.rule)}, true)
+		map.merge({"hp": Kit.TOWNS[town].hp, "late": [Kit.TOWNS[town].get("at", Kit.NUM.boss_at) * hard_k("when") + 240.0, 60.0] if not map.has("arena") else [9e9, 60.0], "late_stays": false, "rule": Kit.TOWNS[town].get("rule", map.rule)}, true)
 		map.gate = {"k": "boss", "n": 1, "t": ""}
 		next_boss()
 	gen_ground()
@@ -836,13 +852,15 @@ func finish(win := false) -> void:
 	save.food = int(save.food) + pay()
 	store()
 	snd.play("win" if win else "lose")
+	if hud.nest:
+		hud.nest.due = true
 	hud.show_den()
 
 ## Сколько останется в логове после захода.
 func pay() -> int:
 	if classic:
 		return roundi(food * Tune.PAY)
-	return roundi(ore.got * Kit.PAY * (1.0 + meta("greed") + 0.1 * meta("fury")))
+	return roundi(ore.got * Kit.PAY * hard_k("pay") * (1.0 + meta("greed") + 0.1 * meta("fury")))
 
 func boss_at() -> float:
 	return Tune.BOSS_AT if classic or map.has("calm") else lands.when
@@ -855,10 +873,15 @@ func town_news(i: int) -> void:
 
 func note_town(eaten: bool) -> void:
 	var id := str(town)
-	new_best = town_time > best(town) + 1.0
-	if not save.has("times"):
-		save.times = {}
-	save.times[id] = maxf(best(town), town_time)
+	var book := "hard_times" if hard else "times"
+	new_best = town_time > best(town, hard) + 1.0
+	if not save.has(book):
+		save[book] = {}
+	save[book][id] = maxf(best(town, hard), town_time)
+	if eaten and hard:
+		if not save.has("hard"):
+			save.hard = {}
+		save.hard[id] = int(save.hard.get(id, 0)) + 1
 	if eaten:
 		save.wins[id] = int(save.wins.get(id, 0)) + 1
 
@@ -1192,8 +1215,11 @@ func triumph() -> void:
 	hud.flash(map.done, Color("#ffd58a"))
 	snd.play("win")
 	var next := Kit.next(town)
+	var last: Array = Kit.SECRETS.filter(func(i): return Kit.TOWNS[i].secret.k == "hard" and not open(i) and secret_have(i) + 1 >= Kit.TOWNS[i].secret.n)
 	if next > 0 and not open(next):
 		town_news(next)
+	elif hard and not hard_won(town) and not last.is_empty():
+		town_news(last[0])
 	elif Kit.SECRETS.has(town) and int(save.wins.get(str(town), 0)) == 0 and Kit.TOWNS[town].prize > 0:
 		save.food = int(save.food) + Kit.TOWNS[town].prize
 		hud.flash("%s +%d руды" % [map.done, Kit.TOWNS[town].prize], Color("#ffd58a"))
@@ -1513,7 +1539,7 @@ func dust(x: float, y: float) -> void:
 
 # ---------- люди и машины ----------
 func add_foe(k: String, x: float, y: float) -> void:
-	foes.append({"k": k, "p": Vector2(x, y), "hp": Tune.FOES[k].hp * wrath.tough(), "cd": randf_range(1, 2.5), "t": 0.0, "hit": 0.0, "side": 1.0, "v": randf_range(0.8, 1.25), "c": [Color("#ed8fb4"), Color("#ffd58a"), Color("#d98a6a"), Color("#a7aecf")].pick_random(), "n": randi() % 4})
+	foes.append({"k": k, "p": Vector2(x, y), "hp": Tune.FOES[k].hp * wrath.tough(), "cd": randf_range(1, 2.5), "t": 0.0, "hit": 0.0, "side": 1.0, "v": randf_range(0.8, 1.25) * hard_k("fast"), "c": [Color("#ed8fb4"), Color("#ffd58a"), Color("#d98a6a"), Color("#a7aecf")].pick_random(), "n": randi() % 4})
 
 func hurt(f: Dictionary, d: float) -> void:
 	f.hp -= wrath.soak(f, d)
@@ -1554,7 +1580,7 @@ func step_foes(dt: float) -> void:
 			var to := Vector2(pos.x - f.side * 260, minf(line_at(pos.x) - 200, pos.y - 90))
 			if f.has("champ"):
 				to.y = line_at(pos.x) - 140
-			var quick := 120.0
+			var quick := 120.0 * hard_k("fast")
 			if f.has("sky") and wrath.high > 0:   # перехватчик: держится рядом с летящим червём
 				to = pos + vel * 0.35 + f.sky
 				quick = Tune.SKY.speed
@@ -1565,7 +1591,7 @@ func step_foes(dt: float) -> void:
 			f.p = f.p.move_toward(to, quick * dt) + Vector2(0, sin(now * 3 + f.p.x * 0.01) * 14 * dt)
 		else:
 			if f.k == "tank" and absf(d) > 260:
-				f.p.x += f.side * 62 * dt
+				f.p.x += f.side * 62 * hard_k("fast") * dt
 			elif f.k == "mob" and absf(d) > 110 * f.v:
 				f.p.x += f.side * 125 * f.v * dt
 			f.p.y = move_toward(f.p.y, stand_at(f.p.x), 700 * dt) if f.p.y != 0 else stand_at(f.p.x)
@@ -1742,7 +1768,7 @@ func wound(d: float, p: Vector2, by := "", from = null) -> void:
 		d *= Tune.SKIN
 	if not classic:
 		d *= lerpf(Kit.GRACE.from, 1.0, minf(1.0, town_time / Kit.GRACE.time)) * (float(Kit.TOWNS[town].get("cruel", 1.0)) if Kit.known(town) else 1.0)
-	d *= num("hurt", 1.0) * (boss.hard() if by == boss.title() else wrath.hard()) * (1.0 - Tune.ARMOR_RANK * up("armor")) * (1.0 - 0.02 * den("dodge") - meta("dodge")) * (1.0 + 0.05 * meta("fury")) * (1.0 - 0.08 * up("rail"))
+	d *= num("hurt", 1.0) * hard_k("hurt") * (boss.hard() if by == boss.title() else wrath.hard()) * (1.0 - Tune.ARMOR_RANK * up("armor")) * (1.0 - 0.02 * den("dodge") - meta("dodge")) * (1.0 + 0.05 * meta("fury")) * (1.0 - 0.08 * up("rail"))
 	hp -= d
 	if not classic:
 		maws.struck()
@@ -1874,6 +1900,8 @@ func _unhandled_key_input(e: InputEvent) -> void:
 			hud.menu.back()
 	elif e.keycode in [KEY_ENTER, KEY_KP_ENTER] and hud.den.visible:
 		hunt()
+	elif e.keycode == KEY_ESCAPE and hud.den.visible and hud.nest and hud.nest.tally.visible:
+		hud.nest.tally.visible = false
 	elif e.keycode == KEY_ESCAPE and hud.den.visible:
 		hud.menu.open_main()
 	elif resting:

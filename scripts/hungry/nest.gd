@@ -1,34 +1,46 @@
 extends Control
 ## Логово новой игры: три вкладки. Охота — червяк, город и запуск; Апгрейды — траты руды; Коллекция — всё, что бывает, и как это открыть.
+## Слева плитки, справа подробности о выбранном. После захода поверх всего — итоги.
 
 const Kit := preload("res://scripts/hungry/kit.gd")
 const Tune := preload("res://scripts/hungry/tune.gd")
-const Art := preload("res://scripts/art.gd")
-const GOLD := Color("#ffd58a")
-const PICK := Color("#2d3258")
+const U := preload("res://scripts/hungry/ui/ui.gd")
 const TABS := ["Охота", "Апгрейды", "Коллекция"]
+# Что даёт апгрейд целиком: строка и во сколько раз умножить прибавку за ранг
+const SUMS := {"might": ["+%s%% урона", 100], "haste": ["на %s%% чаще", 100], "area": ["+%s%% к размаху", 100], "long": ["на %s%% дольше", 100], "multi": ["+%s", 1],
+	"hp": ["+%s здоровья", 1], "dodge": ["−%s%% урона", 100], "regen": ["+%s в секунду", 1], "pace": ["+%s%% скорости", 100], "segs": ["+%s к длине", 1],
+	"xp": ["+%s%% опыта", 100], "greed": ["+%s%% руды", 100], "sate": ["на %s%% быстрее", 100], "swap": ["+%s за заход", 1], "ban": ["+%s за заход", 1], "agony": ["+%s спасение", 1]}
 
 var g
 var hud
 var tab := 0
 var tabs: Array = []
 var pages: Array = []
-var title: Label
 var purse: Label
-var result: Label
-var aim: HBoxContainer        # ближайшее открытие
-var fresh: HBoxContainer      # что открылось за заход
-var worm_box: HBoxContainer
-var worm_say: Label
-var town_box: HBoxContainer
-var steps: Array = []
-var page := -1                # какие города показаны: 0 и 1 — по порядку, 2 — секретные
-var page_row: HBoxContainer
+var tally                     # итоги захода
+var due := false              # заход только что кончился: показать их
+# охота
+var hello: Control            # самый первый раз: выбирать не из чего
+var hunt: Control
+var who: VBoxContainer        # о червяке
+var worm_box: GridContainer
+var next: VBoxContainer       # какой червяк откроется следующим
+var page := -1                # что показано: 0 — города, 1 — секретные
+var page_b: Array = []
+var town_box: GridContainer
+var place: HBoxContainer      # о городе
+var hard_b: Button            # тяжёлый режим для выбранного города
 var go: Button
-var shop := {}                # карточки апгрейдов
+var go_say: Label
+# апгрейды
+var shop := {}                # плитки
+var deal := "might"           # выбранный
+var offer: VBoxContainer
+var bought_l: Label
 var back: Button              # вернуть руду
-var shelves: Array = []       # полки коллекции
-var about: HBoxContainer      # подробности под ними
+# коллекция
+var shelves: VBoxContainer
+var about: VBoxContainer
 var seen := ""
 
 func setup(game, h) -> void:
@@ -36,207 +48,369 @@ func setup(game, h) -> void:
 	hud = h
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var top := HBoxContainer.new()
+	var top := U.row(0)
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	top.offset_left = 28
-	top.offset_right = -28
-	top.offset_top = 14
-	top.add_theme_constant_override("separation", 10)
+	top.offset_left = 38
+	top.offset_right = -38
+	top.offset_top = 18
+	top.offset_bottom = 64
 	add_child(top)
-	title = hud.text("Логово", 26, hud.INK)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.clip_text = true
-	top.add_child(title)
-	for i in TABS.size():
-		var b: Button = hud.button(TABS[i], 18)
-		b.custom_minimum_size = Vector2(150, 42)
-		b.pressed.connect(func(): show_tab(i))
-		top.add_child(b)
-		tabs.append(b)
-	purse = hud.text("", 24, hud.ACC)
-	purse.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	purse.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(purse)
-	for i in TABS.size():
-		var mid: Control = hud.full(CenterContainer.new())
-		mid.offset_top = 62
-		mid.offset_bottom = -78
-		mid.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		add_child(mid)
-		var col := VBoxContainer.new()
-		col.add_theme_constant_override("separation", 8)
-		col.alignment = BoxContainer.ALIGNMENT_CENTER
-		mid.add_child(col)
-		pages.append(mid)
-		[hunt_page, shop_page, museum_page][i].call(col)
-	var foot := HBoxContainer.new()
-	foot.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	foot.offset_top = -74
-	foot.offset_bottom = -14
-	foot.alignment = BoxContainer.ALIGNMENT_CENTER
-	foot.add_theme_constant_override("separation", 12)
-	add_child(foot)
-	go = hud.button("Поползли!", 26, true)
-	go.custom_minimum_size = Vector2(540, 58)
-	go.pressed.connect(func(): g.hunt())
-	# дышит, чтобы было видно: дальше жать сюда
-	var beat := go.create_tween().set_loops()
-	beat.tween_property(go, "self_modulate", Color(1.22, 1.22, 1.22), 0.55).set_trans(Tween.TRANS_SINE)
-	beat.tween_property(go, "self_modulate", Color.WHITE, 0.55).set_trans(Tween.TRANS_SINE)
-	foot.add_child(go)
-	var home: Button = hud.button("Меню", 18)
-	home.custom_minimum_size = Vector2(100, 58)
+	var left := U.row()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var home := U.btn("‹ Меню", 18, "ghost")
 	home.pressed.connect(func(): hud.menu.open_main())
-	foot.add_child(home)
-
-func row(col: Control, gap := 8) -> HBoxContainer:
-	var r := HBoxContainer.new()
-	r.alignment = BoxContainer.ALIGNMENT_CENTER
-	r.add_theme_constant_override("separation", gap)
-	col.add_child(r)
-	return r
-
-func wipe(box: Control) -> void:
-	for c in box.get_children():
-		box.remove_child(c)
-		c.queue_free()
-
-func label(t: String, sz: int, col: Color, al := HORIZONTAL_ALIGNMENT_CENTER) -> Label:
-	var l: Label = hud.text(t, sz, col)
-	l.horizontal_alignment = al
-	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	return l
+	left.add_child(home)
+	top.add_child(left)
+	var mid := U.row(10)
+	for i in TABS.size():
+		var b := U.btn(TABS[i], 18)
+		b.custom_minimum_size = Vector2(172, 46)
+		b.pressed.connect(func(): show_tab(i))
+		mid.add_child(b)
+		tabs.append(b)
+	top.add_child(mid)
+	var right := U.row(8, BoxContainer.ALIGNMENT_END)
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_child(U.pic("ore", 24, 28))
+	purse = U.lab("", 26, U.ACC, U.head)
+	purse.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	right.add_child(purse)
+	top.add_child(right)
+	for i in TABS.size():
+		var c: Control = U.full(CenterContainer.new())
+		c.offset_top = 70
+		c.offset_bottom = -8
+		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(c)
+		pages.append(c)
+		c.add_child([hunt_page, shop_page, museum_page][i].call())
+	tally = preload("res://scripts/hungry/ui/tally.gd").new()
+	add_child(tally)
+	tally.setup(self)
 
 func show_tab(i: int) -> void:
 	tab = i
+	tally.visible = false
 	for k in TABS.size():
 		pages[k].visible = k == i
-		hud.paint(tabs[k], k == i)
+		U.paint(tabs[k], "yes" if k == i else "no")
 	refresh()
 
 ## Открыть логово после захода или из меню.
 func open() -> void:
-	title.text = "Логово"
-	result.text = ""
-	if g.clock > 0:
-		title.text = g.map.done if g.won_now else "Тебя добили %s" % g.hurt_by if g.hurt_by != "" and g.hp <= 0 else "Заход окончен"
-		var bits: Array = [g.map.n, "%d:%02d" % [int(g.clock) / 60, int(g.clock) % 60], "уровень %d" % g.level, "руда +%d" % g.pay()]
-		if g.new_best:
-			bits.append("рекорд!")
-		result.text = "   ·   ".join(bits)
-		if g.news != "":
-			result.text += "\nОткрыт город: %s!" % g.news
-		if g.won_now and g.map.has("capital"):
-			result.text += "\nЦарь-червь мёртв. Впервые за всю жизнь ты уснул сытым."
-	elif int(g.save.runs) == 0:
-		result.text = "Веди червя мышью: под землёй он плывёт, из-под земли вылетает. Левая кнопка или Shift — разгон.\nВ полёте отпусти и нажми снова: рывок к курсору. Наелся — рывок вернулся.\nСъедобно всё. Подбирай руду: это и опыт, и деньги. Но чем больше съел, тем злее город."
 	page = -1
 	show_tab(0)
+	if due and g.clock > 0:
+		tally.open()
+	due = false
+
+func affordable() -> int:
+	return Kit.META.keys().filter(func(k): return g.can_buy(k)).size()
 
 func refresh() -> void:
-	purse.text = "Руда: %d" % int(g.save.food)
-	var can: int = Kit.META.keys().filter(func(k): return g.can_buy(k)).size()
+	purse.text = str(int(g.save.food))
+	var can := affordable()
 	tabs[1].text = "Апгрейды" + (" · %d" % can if can > 0 else "")
 	match tab:
 		0: fill_hunt()
 		1: fill_shop()
 		2: fill_museum()
 
+## Правая панель подробностей.
+func side(v: Control) -> PanelContainer:
+	var p := U.panel(v, U.PAN, U.EDGE, 14, 14)
+	p.custom_minimum_size = Vector2(342, 600)
+	return p
+
 # ---------- охота ----------
-func hunt_page(col: Control) -> void:
-	result = hud.text("", 17, hud.DIM)
-	col.add_child(result)
-	fresh = row(col)
-	aim = row(col, 12)
-	steps = [hud.text("1. Кем охотиться", 18, hud.INK), hud.text("2. Какой город есть", 18, hud.INK)]
-	col.add_child(steps[0])
-	worm_box = row(col)
-	worm_say = hud.text("", 15, hud.DIM)
-	col.add_child(worm_say)
-	page_row = row(col, 10)
-	page_row.add_child(steps[1])
-	for i in 3:
-		var b: Button = hud.button(["Города 1–5", "Города 6–10", "Секретные"][i], 14)
+func hunt_page() -> Control:
+	var all := Control.new()
+	all.custom_minimum_size = Vector2(1204, 600)
+	all.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hunt = U.full(U.row(24))
+	all.add_child(hunt)
+	var v := U.col(14)
+	who = U.col(10)
+	who.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(who)
+	worm_box = GridContainer.new()
+	worm_box.columns = 4
+	worm_box.add_theme_constant_override("h_separation", 8)
+	worm_box.add_theme_constant_override("v_separation", 8)
+	v.add_child(worm_box)
+	next = U.col(4)
+	next.custom_minimum_size.y = 58
+	v.add_child(next)
+	hunt.add_child(side(v))
+	var r := U.col(13)
+	r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hunt.add_child(r)
+	var head := U.row(8)
+	head.add_child(U.lab("Куда ползём", 23, U.INK, U.head))
+	head.add_child(U.space(0, 0, true))
+	for i in 2:
+		var b := U.btn("", 15)
 		b.pressed.connect(func():
 			page = i
 			fill_hunt())
-		page_row.add_child(b)
-	town_box = row(col)
+		head.add_child(b)
+		page_b.append(b)
+	r.add_child(head)
+	town_box = GridContainer.new()
+	town_box.add_theme_constant_override("h_separation", 11)
+	town_box.add_theme_constant_override("v_separation", 11)
+	r.add_child(town_box)
+	place = U.row(18)
+	var p := U.panel(place, U.PAN, U.EDGE, 15, 14)
+	p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	r.add_child(p)
+	hard_b = U.tile(214, 0)
+	hard_b.pressed.connect(func():
+		g.save.want_hard = not g.save.get("want_hard", false)
+		g.store()
+		g.snd.play("click")
+		fill_hunt()
+		nudge())
+	go = U.btn("", 29, "yes")
+	go.custom_minimum_size.y = 68
+	go.pressed.connect(func(): g.hunt())
+	var line := U.row(18, BoxContainer.ALIGNMENT_CENTER)
+	line.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	line.add_child(U.lab("Поползли!", 29, U.BG, U.head))
+	go_say = U.lab("", 17, Color("#2f4a2b"), U.bold)
+	line.add_child(go_say)
+	go.add_child(line)
+	beat(go)
+	r.add_child(go)
+	hello = U.full(CenterContainer.new())
+	all.add_child(hello)
+	var h := U.col(18)
+	h.custom_minimum_size.x = 760
+	h.add_child(U.stage("head_maw", 210, 170))
+	h.add_child(U.lab("Ты голоден. Наверху город", 32, U.INK, U.head, U.MID))
+	h.add_child(U.lab("Веди червя мышью: под землёй он плывёт, из-под земли вылетает. Левая кнопка или Shift — разгон. В полёте отпусти и нажми снова: рывок к курсору. Наелся — рывок вернулся.\n\nСъедобно всё. Подбирай руду: это и опыт, и деньги. Но чем больше съел, тем злее город.", 18, U.DIM, null, U.MID, true))
+	var start := U.btn("На охоту", 28, "yes")
+	start.custom_minimum_size = Vector2(360, 66)
+	start.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	start.pressed.connect(func(): g.hunt())
+	beat(start)
+	h.add_child(start)
+	hello.add_child(U.panel(h, U.PAN, U.EDGE, 28, 16))
+	return all
+
+## Дышит, чтобы было видно: дальше жать сюда.
+func beat(b: Button) -> void:
+	var t := b.create_tween().set_loops()
+	t.tween_property(b, "self_modulate", Color(1.16, 1.16, 1.16), 0.6).set_trans(Tween.TRANS_SINE)
+	t.tween_property(b, "self_modulate", Color.WHITE, 0.6).set_trans(Tween.TRANS_SINE)
+
+## Выбор сделан: кнопка подпрыгивает.
+func nudge() -> void:
+	go.pivot_offset = go.size / 2
+	var t := go.create_tween()
+	t.tween_property(go, "scale", Vector2(1.03, 1.1), 0.09)
+	t.tween_property(go, "scale", Vector2.ONE, 0.16).set_trans(Tween.TRANS_BACK)
+
+func worm_now() -> String:
+	var w: String = g.save.get("worm", "gulper")
+	return w if Kit.WORMS.has(w) and g.arms.unlocked(w) else "gulper"
 
 func fill_hunt() -> void:
-	var on := int(g.save.runs) > 0   # в самый первый раз выбирать не из чего
-	for q in [steps[0], page_row, worm_box, worm_say, town_box, aim]:
-		q.visible = on
-	wipe(fresh)
-	fresh.visible = not g.arms.found.is_empty()
-	if fresh.visible:
-		fresh.add_child(hud.text("Открыто:", 17, GOLD))
-		for k in g.arms.found.slice(0, 6):
-			fresh.add_child(icon(k, 34))
-			fresh.add_child(hud.text(Kit.item(k).n, 16, hud.INK))
-	fill_aim()
-	var now: String = g.save.get("worm", "gulper")
-	if not Kit.WORMS.has(now) or not g.arms.unlocked(now):
-		now = "gulper"
-	wipe(worm_box)
+	var first := int(g.save.runs) == 0
+	hello.visible = first
+	hunt.visible = not first
+	for b in tabs:
+		b.visible = not first
+	if first:
+		return
+	var now := worm_now()
+	U.wipe(worm_box)
 	for w in Kit.WORMS:
-		worm_box.add_child(worm_card(w, w == now))
-	var u: Dictionary = Kit.WORMS[now]
-	worm_say.text = "%s: %s Начинает с оружия «%s»." % [u.n, u.d, Kit.WEAPONS[u.start].n]
-	wipe(town_box)
+		worm_box.add_child(worm_tile(w, w == now))
+	tell_worm(now)
+	fill_next()
+	var at: int = g.goal_town()
 	if page < 0:
-		page = page_of(g.goal_town())
-	for i in 3:
-		hud.paint(page_row.get_child(i + 1), i == page)
-	for i in [Kit.LINE.slice(0, 5), Kit.LINE.slice(5), Kit.SECRETS][page]:
-		town_box.add_child(secret_card(i, i == g.goal_town()) if page == 2 else town_card(i, i == g.goal_town()))
-	go.text = "Поползли!  %s → %s" % [u.n, Tune.CITIES[g.goal_town()].n] if on else "На охоту"
+		page = 1 if Kit.SECRETS.has(at) else 0
+	var open: int = Kit.SECRETS.filter(func(i): return g.open(i)).size()
+	page_b[0].text = "Города"
+	page_b[1].text = "Секретные: %d из %d" % [open, Kit.SECRETS.size()]
+	for i in 2:
+		U.paint(page_b[i], "yes" if i == page else "no")
+	U.wipe(town_box)
+	town_box.columns = 5 if page == 0 else 3
+	for i in [Kit.LINE, Kit.SECRETS][page]:
+		town_box.add_child(town_tile(i, i == at))
+	tell_town(at)
+	go_say.text = "%s → %s%s" % [Kit.WORMS[now].n, Tune.CITIES[at].n, ", тяжёлый режим" if g.want_hard(at) else ""]
+
+func worm_tile(w: String, now: bool) -> Button:
+	var open: bool = g.arms.unlocked(w)
+	var b := U.tile(72, 62, now, not open, U.DEEP)
+	var c: Control = U.full(CenterContainer.new())
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.add_child(U.pic(Kit.WORMS[w].head, 52, 40, 0 if open else 2 if hidden(w) else 1))
+	b.add_child(c)
+	b.mouse_entered.connect(func(): tell_worm(w))
+	b.mouse_exited.connect(func(): tell_worm(worm_now()))
+	b.pressed.connect(func():
+		if not open:
+			return
+		g.save.worm = w
+		g.store()
+		g.snd.play("click")
+		fill_hunt()
+		nudge())
+	return b
+
+func tell_worm(w: String) -> void:
+	U.wipe(who)
+	var u: Dictionary = Kit.WORMS[w]
+	var open: bool = g.arms.unlocked(w)
+	var dark := 0 if open else 2 if hidden(w) else 1
+	who.add_child(U.stage(u.head, 186, 156, dark))
+	who.add_child(U.lab("???" if dark == 2 else u.n, 29, U.INK, U.head))
+	var d := U.lab(u.d if open else why(w) + (" · " + score(w) if reachable(w) else ""), 15, U.DIM if open else U.GOLD, null, U.LEFT, true)
+	d.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	who.add_child(d)
+	if dark == 2:
+		return
+	var r := U.row(11)
+	r.add_child(U.pic(Kit.WEAPONS[u.start].art, 34, 34))
+	r.add_child(U.lab("Начинает с оружием: " + Kit.WEAPONS[u.start].n, 15))
+	who.add_child(U.panel(r, U.DEEP, U.DEEP, 8, 10))
 
 ## Одно ближайшее открытие: что, как и сколько осталось.
-func fill_aim() -> void:
-	wipe(aim)
+func fill_next() -> void:
+	U.wipe(next)
 	var k: String = g.arms.next_lock()
 	if k == "":
-		aim.visible = false
 		return
-	aim.add_child(hud.text("Следующее:", 17, GOLD))
-	aim.add_child(icon(k, 40, true))
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 3)
-	var l: Dictionary = Kit.item(k).lock
-	var t: Label = hud.text("%s — %s · %s" % [Kit.item(k).n, l.t, score(k)], 16, hud.INK)
+	var r := U.row()
+	r.add_child(U.lab("Дальше: " + Kit.item(k).n, 15, U.GOLD, U.bold))
+	r.add_child(U.space(0, 0, true))
+	r.add_child(U.lab(score(k), 15, U.DIM))
+	next.add_child(r)
+	next.add_child(U.meter(float(g.arms.have(k)) / Kit.item(k).lock.n, 0, 7, U.GOLD))
+	next.add_child(U.lab(U.cap(Kit.item(k).lock.t), 14, U.DIM, null, U.LEFT, true))
+
+func town_tile(i: int, now: bool) -> Button:
+	var open: bool = g.open(i)
+	var secret: bool = Kit.SECRETS.has(i)
+	var veiled: bool = secret and not open and g.secret_have(i) * 2 < Kit.TOWNS[i].secret.n
+	var b := U.tile(270 if secret else 158, 122, now, not open)
+	b.clip_contents = true
+	var v := U.inside(b, 3, 1)
+	var view: Control = hud.postcard(i, 66)
+	view.modulate = Color.WHITE if open else Color(0.05, 0.06, 0.12) if veiled else Color(0.3, 0.32, 0.44)
+	v.add_child(view)
+	var t := U.col(0)
 	v.add_child(t)
-	v.add_child(meter(float(g.arms.have(k)) / l.n, 420))
-	aim.add_child(v)
+	var won := int(g.save.wins.get(str(i), 0)) > 0
+	var foot := "закрыт" if not open else "съеден и в тяжёлом" if g.hard_won(i) else "пройден" if won and secret else "босс съеден" if won else "босс жив" if g.best(i) > 0 else "ещё не был"
+	t.add_child(U.lab("  ???" if veiled else "  " + (Tune.CITIES[i].n if secret else Kit.TOWNS[i].short), 15, U.INK if open else U.DIM, U.bold))
+	t.add_child(U.lab("  " + foot, 13, U.DIM if not open else U.GOLD if g.hard_won(i) else U.ACC if won else U.PINK))
+	b.mouse_entered.connect(func(): tell_town(i))
+	b.mouse_exited.connect(func(): tell_town(g.goal_town()))
+	b.pressed.connect(func():
+		if not open:
+			return
+		g.save.town = i
+		g.store()
+		g.snd.play("click")
+		fill_hunt()
+		nudge())
+	return b
+
+func tell_town(i: int) -> void:
+	if hard_b.get_parent():
+		hard_b.get_parent().remove_child(hard_b)
+	U.wipe(place)
+	var open: bool = g.open(i)
+	var u: Dictionary = Kit.TOWNS[i]
+	var m: Dictionary = Tune.CITIES[i]
+	var secret: bool = Kit.SECRETS.has(i)
+	var veiled: bool = secret and not open and g.secret_have(i) * 2 < u.secret.n
+	var tough: bool = g.want_hard(i)
+	place.add_child(U.pic(Kit.FACES[u.boss], 138, 120, 0 if open else 2 if veiled else 1))
+	var v := U.col(5, BoxContainer.ALIGNMENT_CENTER)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	place.add_child(v)
+	if veiled:
+		v.add_child(U.lab("???", 24, U.INK, U.head))
+		v.add_child(U.lab("Секретный уровень. Играй дальше, и он выдаст себя.", 16, U.DIM, null, U.LEFT, true))
+		hard_b.visible = false
+		return
+	v.add_child(U.lab(m.n, 24, U.INK, U.head))
+	if m.has("arena") or m.has("endless"):
+		v.add_child(U.lab(U.cap(m.where), 16, U.PINK))
+	else:
+		v.add_child(U.lab("Босс: %s. Выходит на %d-й минуте" % [Kit.BOSSES[u.boss], roundi(u.get("at", Kit.NUM.boss_at) * (Kit.HARD.when if tough else 1.0) / 60.0)], 16, U.PINK))
+	v.add_child(U.lab(u.get("rule", m.rule), 15, U.DIM, null, U.LEFT, true))
+	if not open:
+		v.add_child(U.lab("Открыть: " + (u.t if not secret else "%s, %d из %d" % [u.secret.t, g.secret_have(i), u.secret.n]), 15, U.GOLD, U.bold, U.LEFT, true))
+	elif secret:
+		if u.prize > 0 and int(g.save.wins.get(str(i), 0)) == 0:
+			v.add_child(U.lab("За первую победу: %d руды" % u.prize, 15, U.ACC, U.bold))
+	else:
+		v.add_child(hunted(i))
+	hard_b.visible = g.can_hard(i)
+	if hard_b.visible:
+		place.add_child(hard_b)
+		fill_hard(i, tough)
+	elif open and g.best(i) > 0:
+		v.add_child(U.lab("Лучший заход %s" % U.mmss(g.best(i)), 14, U.DIM))
+
+## Что в городе ещё не найдено: до трёх вещей.
+func hunted(i: int) -> Control:
+	var left: Array = things(i).filter(func(k): return not has(k))
+	if left.is_empty():
+		return U.lab("Всё, что тут было, найдено", 15, U.ACC)
+	var r := U.row(16)
+	for k in left.slice(0, 3):
+		var q := U.row(7)
+		q.add_child(icon(k, 30))
+		var v := U.col(0)
+		var relic: bool = Kit.RELICS.has(k)
+		v.add_child(U.lab("Реликвия" if relic else "???" if hidden(k) else Kit.item(k).n, 14))
+		v.add_child(U.lab("лежит глубоко" if relic else "секрет" if hidden(k) else score(k) if reachable(k) else "нужен другой червяк", 13, U.DIM))
+		q.add_child(v)
+		r.add_child(q)
+	if left.size() > 3:
+		r.add_child(U.lab("и ещё %d" % (left.size() - 3), 14, U.DIM))
+	return r
+
+func fill_hard(i: int, on: bool) -> void:
+	for c in hard_b.get_children():
+		hard_b.remove_child(c)
+		c.queue_free()
+	U.mark(hard_b, false, false, U.WARM if on else U.DEEP, U.GOLD if on else U.EDGE)
+	var v := U.inside(hard_b, 12, 6, BoxContainer.ALIGNMENT_CENTER)
+	var r := U.row(8)
+	r.add_child(U.lab("Тяжёлый\nрежим", 16, U.GOLD if on else U.DIM, U.head))
+	r.add_child(U.space(0, 0, true))
+	var s := U.space(46, 26)
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	s.draw.connect(func():
+		s.draw_style_box(U.plate(U.GOLD if on else U.OFF, U.GOLD if on else U.OFF, 0, 13), Rect2(0, 0, 46, 26))
+		s.draw_circle(Vector2(33 if on else 13, 13), 10, U.BG))
+	r.add_child(s)
+	v.add_child(r)
+	v.add_child(U.lab(("Всё быстрее и злее, зато руда ×%.2f" % (Kit.HARD.ore * Kit.HARD.pay)).replace(".", ","), 14, U.INK, null, U.LEFT, true))
+	var best: float = g.best(i, on)
+	v.add_child(U.lab("Лучший заход %s" % U.mmss(best) if best > 0 else "Ещё не пробовал", 14, U.DIM))
 
 ## Счёт условия: секунды показываем минутами.
 func score(k: String) -> String:
 	var l: Dictionary = Kit.item(k).lock
 	var have: int = mini(g.arms.have(k), l.n)
 	if l.k in ["with", "clock"]:
-		return "%d:%02d из %d:%02d" % [have / 60, have % 60, l.n / 60, l.n % 60]
+		return "%s из %s" % [U.mmss(have), U.mmss(l.n)]
 	return "%d из %d" % [have, l.n]
 
-func meter(k: float, w: float) -> Control:
-	var c := Control.new()
-	c.custom_minimum_size = Vector2(w, 8)
-	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	c.draw.connect(func():
-		c.draw_rect(Rect2(0, 0, c.size.x, 8), hud.EDGE)
-		c.draw_rect(Rect2(0, 0, c.size.x * clampf(k, 0, 1), 8), GOLD))
-	return c
-
-func icon(k: String, h: float, dark := false) -> TextureRect:
+func icon(k: String, s: float) -> TextureRect:
 	var u: Dictionary = Kit.RELICS[k] if Kit.RELICS.has(k) else Kit.item(k)
-	var pic: TextureRect = hud.picture(u.get("art", u.get("head", "")), h)
-	pic.custom_minimum_size.x = h
-	if dark:
-		pic.modulate = Color(0.06, 0.07, 0.14) if hidden(k) else Color(0.3, 0.33, 0.52)
-	return pic
-
-func picked(b: Button, on: bool) -> void:
-	b.add_theme_stylebox_override("normal", hud.style(PICK if on else hud.PANEL, hud.ACC if on else hud.EDGE))
+	return U.pic(u.get("art", u.get("head", "")), s, s, 0 if has(k) else 2 if hidden(k) else 1)
 
 ## О секретном не говорим, пока до него не добраться.
 func hidden(k: String) -> bool:
@@ -245,103 +419,14 @@ func hidden(k: String) -> bool:
 ## Почему закрыто: сначала надо добраться до города.
 func why(k: String) -> String:
 	if hidden(k):
-		return "Секретный червяк"
+		return "Секретный червяк. Он живёт там, куда ты ещё не добрался"
 	var t: int = Kit.town(k)
 	if not g.open(t):
-		return "Ждёт тебя в городе: " + Kit.TOWNS[t].short
+		return "Ждёт тебя в городе: " + Tune.CITIES[t].n
 	var l: Dictionary = Kit.item(k).lock
 	if l.k == "with" and not g.arms.unlocked(l.of):
 		return "Сначала открой червяка: " + Kit.WORMS[l.of].n
-	return l.t[0].to_upper() + l.t.substr(1)
-
-func worm_card(w: String, now: bool) -> Button:
-	var u: Dictionary = Kit.WORMS[w]
-	var open: bool = g.arms.unlocked(w)
-	var b: Button = hud.button("", 14)
-	b.custom_minimum_size = Vector2(147, 164)
-	b.disabled = not open
-	picked(b, now)
-	b.pressed.connect(func():
-		g.save.worm = w
-		g.store()
-		g.snd.play("click")
-		fill_hunt()
-		nudge())
-	var v: VBoxContainer = hud.column(b)
-	v.add_theme_constant_override("separation", 2)
-	v.add_child(icon(w, 56, not open))
-	v.add_child(hud.text("???" if hidden(w) else u.n, 17, hud.INK if open else hud.DIM))
-	if open:
-		v.add_child(hud.text("с оружием: " + Kit.WEAPONS[u.start].n, 12, hud.ACC))
-	else:
-		v.add_child(label(why(w), 12, GOLD))
-		if g.open(Kit.town(w)):
-			v.add_child(hud.text(score(w), 12, hud.DIM))
-	return b
-
-func town_card(i: int, now: bool) -> Button:
-	var open: bool = g.open(i)
-	var b: Button = hud.button("", 14)
-	b.custom_minimum_size = Vector2(236, 128)
-	b.disabled = not open
-	picked(b, now)
-	b.pressed.connect(func():
-		g.save.town = i
-		g.store()
-		g.snd.play("click")
-		fill_hunt()
-		nudge())
-	var v: VBoxContainer = hud.column(b)
-	v.add_theme_constant_override("separation", 1)
-	var view: Control = hud.postcard(i, 52)
-	view.modulate = Color.WHITE if open else Color(0.25, 0.26, 0.36)
-	v.add_child(view)
-	v.add_child(hud.text(Tune.CITIES[i].n, 15, hud.INK if open else hud.DIM))
-	var won := int(g.save.wins.get(str(i), 0)) > 0
-	var foot: String = "Открыть: " + Kit.TOWNS[i].get("t", "") if not open else "босс съеден" if won else "лучший заход %d:%02d" % [int(g.best(i)) / 60, int(g.best(i)) % 60] if g.best(i) > 0 else "ещё не был"
-	v.add_child(label(foot, 12, GOLD if not open else hud.ACC if won else hud.DIM))
-	if open:
-		var left: int = things(i).filter(func(k): return not has(k)).size()
-		v.add_child(hud.text("ещё не найдено: %d" % left if left > 0 else "всё найдено", 12, hud.DIM))
-	return b
-
-func page_of(i: int) -> int:
-	return 2 if Kit.SECRETS.has(i) else 0 if Kit.LINE.find(i) < 5 else 1
-
-## Секретный уровень: пока не сделана половина условия, виден только вопрос.
-func secret_card(i: int, now: bool) -> Button:
-	var open: bool = g.open(i)
-	var l: Dictionary = Kit.TOWNS[i].secret
-	var have: int = g.secret_have(i)
-	var hint: bool = have * 2 >= l.n
-	var b: Button = hud.button("", 14)
-	b.custom_minimum_size = Vector2(196, 128)
-	b.disabled = not open
-	picked(b, now)
-	b.pressed.connect(func():
-		g.save.town = i
-		g.store()
-		g.snd.play("click")
-		fill_hunt()
-		nudge())
-	var v: VBoxContainer = hud.column(b)
-	v.add_theme_constant_override("separation", 1)
-	if not open and not hint:
-		v.add_child(hud.text("???", 40, hud.EDGE))
-		v.add_child(label("Секретный уровень. Играй дальше, и он выдаст себя", 12, hud.DIM))
-		return b
-	var view: Control = hud.postcard(i, 46)
-	view.modulate = Color.WHITE if open else Color(0.25, 0.26, 0.36)
-	v.add_child(view)
-	v.add_child(hud.text(Tune.CITIES[i].n, 15, hud.INK if open else hud.DIM))
-	if open:
-		var won := int(g.save.wins.get(str(i), 0)) > 0
-		v.add_child(label("пройден" if won else Tune.CITIES[i].where, 12, hud.ACC if won else GOLD))
-		if g.best(i) > 0:
-			v.add_child(hud.text("лучший заход %d:%02d" % [int(g.best(i)) / 60, int(g.best(i)) % 60], 12, hud.DIM))
-	else:
-		v.add_child(label("%s: %d из %d" % [l.t[0].to_upper() + l.t.substr(1), have, l.n], 12, GOLD))
-	return b
+	return U.cap(l.t)
 
 ## Что открывается в городе, вместе с реликвиями.
 func things(i: int) -> Array:
@@ -349,123 +434,165 @@ func things(i: int) -> Array:
 
 ## Можно ли заняться этим прямо сейчас.
 func reachable(k: String) -> bool:
+	if Kit.RELICS.has(k) or not Kit.item(k).has("lock"):
+		return false
 	var l: Dictionary = Kit.item(k).lock
 	return g.open(Kit.town(k)) and (l.k != "with" or g.arms.unlocked(l.of))
 
 func has(k: String) -> bool:
 	return g.bonus.has(k) if Kit.RELICS.has(k) else g.arms.unlocked(k)
 
-## Выбор сделан: кнопка подпрыгивает.
-func nudge() -> void:
-	go.pivot_offset = go.size / 2
-	var t := go.create_tween()
-	t.tween_property(go, "scale", Vector2(1.06, 1.1), 0.09)
-	t.tween_property(go, "scale", Vector2.ONE, 0.16).set_trans(Tween.TRANS_BACK)
-
 # ---------- апгрейды ----------
-func shop_page(col: Control) -> void:
-	col.add_child(hud.text("Каждый ранг даёт немного, а любая покупка поднимает цены на остальные. Потраченное можно вернуть целиком.", 15, hud.DIM))
+func shop_page() -> Control:
+	var all := U.row(24)
+	all.custom_minimum_size = Vector2(1204, 600)
+	var left := U.col(10)
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	all.add_child(left)
 	for part in ["Бой", "Тело", "Добыча", "Особые"]:
-		var r := row(col)
-		r.alignment = BoxContainer.ALIGNMENT_BEGIN
-		var name1: Label = hud.text(part, 17, GOLD)
-		name1.custom_minimum_size.x = 88
-		name1.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		r.add_child(name1)
+		var r := U.row(10)
+		var t := U.lab(part, 19, U.GOLD, U.head)
+		t.custom_minimum_size.x = 92
+		t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		r.add_child(t)
 		for k in Kit.META:
 			if Kit.META[k].g == part:
-				r.add_child(shop_card(k))
-	back = hud.button("", 16)
-	back.custom_minimum_size = Vector2(360, 40)
-	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+				var b := U.tile(138, 122)
+				b.pressed.connect(func():
+					deal = k
+					g.snd.play("click")
+					fill_shop())
+				shop[k] = b
+				r.add_child(b)
+		left.add_child(r)
+	left.add_child(U.space(0, 0, true))
+	var foot := U.row()
+	bought_l = U.lab("", 15, U.DIM)
+	bought_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	foot.add_child(bought_l)
+	foot.add_child(U.space(0, 0, true))
+	back = U.btn("", 15)
 	back.pressed.connect(func():
 		g.refund()
 		refresh())
-	col.add_child(back)
-
-func shop_card(k: String) -> Button:
-	var u: Dictionary = Kit.META[k]
-	var b: Button = hud.button("", 14)
-	b.custom_minimum_size = Vector2(216, 106)
-	b.pressed.connect(func():
-		if g.buy(k):
-			refresh())
-	var h := HBoxContainer.new()
-	h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 8)
-	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	h.add_theme_constant_override("separation", 8)
-	b.add_child(h)
-	var pic: TextureRect = hud.picture(u.art, 46)
-	pic.custom_minimum_size.x = 46
-	h.add_child(pic)
-	var v := VBoxContainer.new()
-	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	v.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	v.add_theme_constant_override("separation", 1)
-	h.add_child(v)
-	v.add_child(label(u.n, 15, hud.INK, HORIZONTAL_ALIGNMENT_LEFT))
-	var d: Label = label(u.d, 12, hud.DIM, HORIZONTAL_ALIGNMENT_LEFT)
-	v.add_child(d)
-	var line := HBoxContainer.new()
-	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	line.add_theme_constant_override("separation", 8)
-	v.add_child(line)
-	var dots: Label = hud.text("", 11, hud.ACC)
-	line.add_child(dots)
-	var sum: Label = hud.text("", 15, hud.ACC)
-	line.add_child(sum)
-	shop[k] = {"b": b, "dots": dots, "sum": sum}
-	return b
+	foot.add_child(back)
+	left.add_child(foot)
+	offer = U.col(12)
+	all.add_child(side(offer))
+	return all
 
 func fill_shop() -> void:
 	for k in shop:
+		var u: Dictionary = Kit.META[k]
 		var n: int = g.rank(k)
-		var most: int = Kit.META[k].max
 		var ok: bool = g.can_buy(k)
-		shop[k].b.disabled = not ok
-		picked(shop[k].b, n >= most)
-		shop[k].dots.text = "●".repeat(n) + "○".repeat(most - n)
-		shop[k].sum.text = "готово" if n >= most else str(g.price(k))
-		shop[k].sum.add_theme_color_override("font_color", hud.ACC if ok or n >= most else hud.DIM)
+		var full: bool = n >= u.max
+		U.mark(shop[k], k == deal)
+		for c in shop[k].get_children():
+			shop[k].remove_child(c)
+			c.queue_free()
+		var v := U.inside(shop[k], 8, 5, BoxContainer.ALIGNMENT_CENTER)
+		var p := U.pic(u.art, 42, 40)
+		p.modulate.a = 1.0 if ok or full else 0.5
+		v.add_child(p)
+		v.add_child(U.lab(u.n, 15, U.INK, U.bold, U.MID))
+		v.add_child(U.pips(n, u.max, 7))
+		v.add_child(U.lab("готово" if full else str(g.price(k)), 16, U.GOLD if full else U.ACC if ok else U.DIM, U.head, U.MID))
+	var total := 0
+	for k in Kit.META:
+		total += Kit.META[k].max
+	bought_l.text = "Куплено рангов: %d из %d" % [g.bought(), total]
 	var spent := int(g.save.get("spent", 0))
 	back.visible = spent > 0
 	back.text = "Вернуть всю руду: %d" % spent
+	fill_deal()
+
+## Сколько апгрейд даёт всего на этом ранге.
+func gives(k: String, n: int) -> String:
+	if n == 0:
+		return "ничего"
+	var v: float = Kit.META[k].v * n
+	if k == "magnet":
+		return ("тянет в %.1f раза дальше" % ((Kit.ORE.near + v) / Kit.ORE.near)).replace(".", ",")
+	if k == "fury":
+		return "враги +%d%%, руда +%d%%" % [n * 5, n * 10]
+	var q: Array = SUMS[k]
+	return q[0] % String.num(v * q[1], 1).trim_suffix(".0").replace(".", ",")
+
+func fill_deal() -> void:
+	U.wipe(offer)
+	var u: Dictionary = Kit.META[deal]
+	var n: int = g.rank(deal)
+	var full: bool = n >= u.max
+	offer.add_child(U.stage(u.art, 148, 104))
+	offer.add_child(U.lab(u.n, 28, U.INK, U.head))
+	offer.add_child(U.lab(U.cap(u.d) + (" за каждый ранг." if u.max > 1 and deal != "magnet" else "."), 16, U.INK, null, U.LEFT, true))
+	var v := U.col(9)
+	for q in [["Сейчас", gives(deal, n), U.INK]] + ([] if full else [["После покупки", gives(deal, n + 1), U.ACC]]):
+		var r := U.row()
+		r.add_child(U.lab(q[0], 15, U.DIM))
+		r.add_child(U.space(0, 0, true))
+		r.add_child(U.lab(q[1], 15, q[2], U.bold))
+		v.add_child(r)
+	var r2 := U.row()
+	r2.add_child(U.lab("Ранг", 15, U.DIM))
+	r2.add_child(U.space(0, 0, true))
+	r2.add_child(U.pips(n, u.max, 11, U.ACC, 5))
+	v.add_child(r2)
+	offer.add_child(U.panel(v, U.DEEP, U.DEEP, 13, 10))
+	offer.add_child(U.space(0, 0, true))
+	if full:
+		offer.add_child(U.lab("Куплено целиком", 18, U.GOLD, U.head, U.MID))
+		return
+	offer.add_child(U.lab("Любая покупка поднимает остальные цены на %d%%" % roundi(Kit.META_UP * 100), 14, U.DIM, null, U.LEFT, true))
+	var ok: bool = g.can_buy(deal)
+	var buy := U.btn("Купить за %d" % g.price(deal) if ok else "Не хватает %d" % (g.price(deal) - int(g.save.food)), 22, "yes" if ok else "no")
+	buy.custom_minimum_size.y = 60
+	buy.disabled = not ok
+	buy.pressed.connect(func():
+		if g.buy(deal):
+			refresh())
+	offer.add_child(buy)
 
 # ---------- коллекция ----------
-func museum_page(col: Control) -> void:
-	for i in 4:
-		var t: Label = hud.text("", 16, GOLD)
-		col.add_child(t)
-		shelves.append({"t": t, "row": row(col, 6)})
-	about = HBoxContainer.new()
-	about.add_theme_constant_override("separation", 16)
-	var box := PanelContainer.new()
-	box.add_theme_stylebox_override("panel", hud.style(hud.PANEL, hud.EDGE, 12))
-	box.custom_minimum_size = Vector2(1130, 122)
-	box.add_child(about)
-	col.add_child(box)
+func museum_page() -> Control:
+	var all := U.row(24)
+	all.custom_minimum_size = Vector2(1204, 600)
+	shelves = U.col(20, BoxContainer.ALIGNMENT_CENTER)
+	shelves.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	all.add_child(shelves)
+	about = U.col(12)
+	all.add_child(side(about))
+	return all
 
 func fill_museum() -> void:
-	var sets := [["Оружие", Kit.WEAPONS.keys()], ["Хлам", Kit.JUNK.keys()], ["Червяки", Kit.WORMS.keys()], ["Реликвии", Kit.RELICS.keys()]]
-	for i in 4:
-		var all: Array = sets[i][1]
-		shelves[i].t.text = "%s: %d из %d" % [sets[i][0], all.filter(has).size(), all.size()]
-		wipe(shelves[i].row)
-		for k in all:
-			shelves[i].row.add_child(tile(k))
-	tell(seen if seen != "" else g.arms.next_lock() if g.arms.next_lock() != "" else "thorn")
+	U.wipe(shelves)
+	if seen == "":
+		seen = g.arms.next_lock() if g.arms.next_lock() != "" else "thorn"
+	for q in [["Оружие", Kit.WEAPONS.keys()], ["Хлам", Kit.JUNK.keys()], ["Червяки", Kit.WORMS.keys()], ["Реликвии", Kit.RELICS.keys()]]:
+		var v := U.col(8)
+		var t := U.row(10)
+		t.add_child(U.lab(q[0], 19, U.INK, U.head))
+		t.add_child(U.lab("%d из %d" % [q[1].filter(has).size(), q[1].size()], 16, U.GOLD, U.bold))
+		v.add_child(t)
+		var r := U.row(6)
+		for k in q[1]:
+			r.add_child(tile(k))
+		v.add_child(r)
+		shelves.add_child(v)
+	tell(seen)
 
 func tile(k: String) -> Button:
 	var open := has(k)
-	var b: Button = hud.button("", 12)
-	b.custom_minimum_size = Vector2(84, 76)
-	picked(b, k == seen)
-	var v: VBoxContainer = hud.column(b)
-	v.add_child(icon(k, 48, not open))
-	if not open and not Kit.RELICS.has(k) and reachable(k):
-		v.add_child(meter(float(g.arms.have(k)) / Kit.item(k).lock.n, 60))
+	var b := U.tile(58, 84, k == seen, not open)
+	var v := U.inside(b, 5, 6, BoxContainer.ALIGNMENT_CENTER)
+	v.add_child(icon(k, 42))
+	if not open and reachable(k):
+		var m := U.meter(float(g.arms.have(k)) / Kit.item(k).lock.n, 40, 5, U.GOLD)
+		m.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		v.add_child(m)
 	b.mouse_entered.connect(func(): tell(k))
+	b.mouse_exited.connect(func(): tell(seen))
 	b.pressed.connect(func():
 		seen = k
 		fill_museum())
@@ -473,30 +600,63 @@ func tile(k: String) -> Button:
 
 ## Всё о предмете: что делает, с чем складывается и как открыть.
 func tell(k: String) -> void:
-	wipe(about)
+	U.wipe(about)
 	var open := has(k)
 	var relic := Kit.RELICS.has(k)
 	var u: Dictionary = Kit.RELICS[k] if relic else Kit.item(k)
-	about.add_child(icon(k, 88, not open))
-	var v := VBoxContainer.new()
-	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	v.add_theme_constant_override("separation", 3)
-	about.add_child(v)
-	if hidden(k):
-		v.add_child(label("???", 20, hud.INK, HORIZONTAL_ALIGNMENT_LEFT))
-		v.add_child(label("Секретный червяк. Он живёт там, куда ты ещё не добрался.", 15, GOLD, HORIZONTAL_ALIGNMENT_LEFT))
+	var dark := 0 if open else 2 if hidden(k) else 1
+	about.add_child(U.stage(u.get("art", u.get("head", "")), 148, 104, dark))
+	var kind := "реликвия" if relic else "оружие" if Kit.WEAPONS.has(k) else "хлам" if Kit.JUNK.has(k) else "червяк"
+	var t := U.col(0)
+	t.add_child(U.lab(kind, 15, U.GOLD))
+	t.add_child(U.lab("???" if dark == 2 else u.n, 28, U.INK, U.head))
+	about.add_child(t)
+	if dark == 2:
+		about.add_child(U.lab(why(k) + ".", 16, U.INK, null, U.LEFT, true))
 		return
-	v.add_child(label(u.n, 20, hud.INK, HORIZONTAL_ALIGNMENT_LEFT))
-	v.add_child(label(u.d[0].to_upper() + u.d.substr(1), 15, hud.DIM, HORIZONTAL_ALIGNMENT_LEFT))
+	about.add_child(U.lab(U.cap(u.d).trim_suffix(".") + ".", 16, U.INK, null, U.LEFT, true))
 	if Kit.WEAPONS.has(k):
-		v.add_child(label("5 рангов + %s = %s: %s" % [Kit.JUNK[u.key].n, u.evo.n, u.evo.d], 15, Color("#ffb3d1"), HORIZONTAL_ALIGNMENT_LEFT))
+		about.add_child(sum(k, u))
 	elif Kit.JUNK.has(k):
-		v.add_child(label("Нужен для эволюции: " + ", ".join(Kit.pairs(k).map(func(w): return Kit.WEAPONS[w].n)) if not Kit.pairs(k).is_empty() else "Ни с чем не складывается", 15, Color("#ffb3d1"), HORIZONTAL_ALIGNMENT_LEFT))
+		var of: Array = Kit.pairs(k)
+		about.add_child(U.lab("Нужен для эволюции" if not of.is_empty() else "Ни с чем не складывается", 15, U.GOLD))
+		for w in of:
+			var r := U.row(8)
+			r.add_child(icon(w, 34))
+			r.add_child(U.lab("%s → %s" % [Kit.WEAPONS[w].n, Kit.WEAPONS[w].evo.n], 15))
+			about.add_child(r)
 	elif Kit.WORMS.has(k):
-		v.add_child(label("Начинает с оружия «%s». На хвосте: %s" % [Kit.WEAPONS[u.start].n, u.tail[0].to_lower() + u.tail.substr(1)], 15, Color("#ffb3d1"), HORIZONTAL_ALIGNMENT_LEFT))
+		about.add_child(U.lab("Начинает с оружием: " + Kit.WEAPONS[u.start].n, 15, U.DIM, null, U.LEFT, true))
+		about.add_child(U.lab("На хвосте: " + u.tail[0].to_lower() + u.tail.substr(1), 15, U.DIM, null, U.LEFT, true))
+	about.add_child(U.space(0, 0, true))
 	if open:
-		v.add_child(label("Открыто", 15, hud.ACC, HORIZONTAL_ALIGNMENT_LEFT))
-	elif relic:
-		v.add_child(label("Лежит глубоко под землёй, город: " + Kit.TOWNS[int(u.town)].short, 15, GOLD, HORIZONTAL_ALIGNMENT_LEFT))
-	else:
-		v.add_child(label(why(k) + (" · " + score(k) if reachable(k) else ""), 15, GOLD, HORIZONTAL_ALIGNMENT_LEFT))
+		about.add_child(U.lab("Открыто", 17, U.ACC, U.head))
+		return
+	var v := U.col(6)
+	v.add_child(U.lab("Как открыть", 15, U.GOLD))
+	v.add_child(U.lab("Лежит глубоко под землёй, город: " + Tune.CITIES[int(u.town)].n if relic else why(k), 16, U.INK, null, U.LEFT, true))
+	if reachable(k):
+		var r := U.row(10)
+		r.add_child(U.meter(float(g.arms.have(k)) / u.lock.n, 0, 9, U.GOLD))
+		r.add_child(U.lab(score(k), 15, U.DIM))
+		v.add_child(r)
+	about.add_child(U.panel(v, U.DEEP, U.DEEP, 12, 10))
+
+## Рецепт эволюции картинками.
+func sum(k: String, u: Dictionary) -> Control:
+	var v := U.col(6)
+	v.add_child(U.lab("Эволюция", 15, U.GOLD))
+	var r := U.row(7)
+	for q in [[k, "5-й ранг"], [u.key, Kit.JUNK[u.key].n]]:
+		var c := U.col(3)
+		c.custom_minimum_size.x = 92
+		var p := U.panel(icon(q[0], 44), U.DEEP, U.DEEP, 6, 9)
+		p.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		c.add_child(p)
+		c.add_child(U.lab(q[1], 13, U.INK, null, U.MID))
+		r.add_child(c)
+		r.add_child(U.lab("+" if q[0] == k else "=", 24, U.DIM))
+	r.add_child(U.lab(u.evo.n, 16, U.GOLD, U.head, U.LEFT, true))
+	v.add_child(r)
+	v.add_child(U.lab(u.evo.d, 14, U.DIM, null, U.LEFT, true))
+	return v

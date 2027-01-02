@@ -73,7 +73,7 @@ func hold() -> float:
 		for t in g.Kit.LINE:
 			if g.Kit.TOWNS[t].boss == kind:
 				n *= g.Kit.TOWNS[t].hold
-	return n * g.lands.stout()
+	return n * g.lands.stout() * g.hard_k("boss")
 
 ## За каждую съеденную четверть босса червь подлечивается, а вокруг сыплется руда.
 func reward() -> void:

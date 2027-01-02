@@ -44,6 +44,9 @@ var ghost_t := 0.0
 var hits := {}               # край экрана: {left, right, up, down} — сколько ещё краснеет
 var msg_t := 0.0
 var aims
+var face                     # экран захода новой игры
+var picks                    # её карточки, пауза и итоги
+var rest
 var cards := {}
 
 func setup(game) -> void:
@@ -61,10 +64,12 @@ func setup(game) -> void:
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar.draw.connect(draw_bar)
 	run.add_child(bar)
+	if not g.classic:
+		face = preload("res://scripts/hungry/ui/face.gd").new(self)
 	run.add_child(aims.pane)
-	msg = text("", 46, ACC)
+	msg = text("", 46 if g.classic else 38, ACC)
 	msg.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	place(msg, 0.24)
+	place(msg, 0.24 if g.classic else 0.28)
 	run.add_child(msg)
 	tip = text("", 20, INK)
 	place(tip, 0.82)
@@ -131,6 +136,9 @@ func setup(game) -> void:
 	melt.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	melt.pressed.connect(func(): if choice_t <= 0: g.melt())
 	cc.add_child(melt)
+	if not g.classic:
+		choice.color.a = 0.8
+		picks = preload("res://scripts/hungry/ui/picks.gd").new(self, cc)
 	choice.visible = false
 
 	recap = preload("res://scripts/hungry/recap.gd").new()
@@ -184,6 +192,12 @@ func setup(game) -> void:
 		menu.open_main())
 	pc.add_child(home2)
 	pc.add_child(text("Заход закончится, корм за него останется" if g.classic else "Заход закончится, руда за него останется", 14, DIM))
+	if not g.classic:   # кнопки и собранное новая игра показывает по-своему
+		pm.visible = false
+		pause.color.a = 0.8
+		rest = preload("res://scripts/hungry/ui/rest.gd").new()
+		pause.add_child(rest)
+		rest.setup(self)
 	pause.visible = false
 
 	menu = preload("res://scripts/hungry/menu.gd").new()
@@ -285,6 +299,7 @@ func plain(t: String, sz: int) -> Label:
 ## Новый уровень: три карточки, клавиши 1–3. Полсекунды не нажимаются, чтобы рывок не выбрал за игрока.
 func show_choice() -> void:
 	choice.visible = g.choosing
+	quiet()
 	melt.visible = g.can_melt()
 	for c in choice_row.get_children():
 		choice_row.remove_child(c)
@@ -292,10 +307,10 @@ func show_choice() -> void:
 	if not g.choosing:
 		return
 	if g.maw_offer():
-		show_maw()
+		picks.maw()
 		return
 	if not g.classic and not g.city_offer():
-		show_kit()
+		picks.kit()
 		return
 	var fork: bool = g.fork_offer()
 	choice_t = 0.9 if g.form_offer() or fork else 0.45
@@ -335,87 +350,7 @@ func show_choice() -> void:
 	reroll.visible = g.swaps > 0 and not big
 	reroll.text = "Другие карточки (R): осталось %d" % g.swaps
 
-## Новый уровень в большом городе: оружие и хлам. На карточке сразу видно, с чем предмет складывается.
-func show_kit() -> void:
-	var arms = g.arms
-	var ripe: bool = g.offer[0].begins_with("evo_")
-	choice_t = 0.9 if ripe else 0.45
-	choice_title.text = "ЭВОЛЮЦИЯ! Вожак съеден" if ripe else "Добыча вожака: вырастет сразу на %d ранга" % Tune.CHAMP.ranks if g.prize > 0 else "Уровень %d · оружие %d из %d · хлам %d из %d" % [g.pick_level(), arms.weapons().size(), Kit.SLOTS, arms.junk().size(), Kit.SLOTS]
-	for i in g.offer.size():
-		var k: String = g.offer[i].trim_prefix("evo_")
-		var gun := Kit.WEAPONS.has(k)
-		var u: Dictionary = Kit.WEAPONS[k].evo if ripe else Kit.item(k)
-		var lvl: int = g.up(k)
-		var b := button("", 16)
-		b.custom_minimum_size = Vector2(300 if g.offer.size() < 4 else 286, 340)
-		b.focus_mode = Control.FOCUS_NONE
-		b.add_theme_stylebox_override("normal", style(Color("#4a3a5e") if ripe else Color("#2d3258") if lvl == 0 else PANEL, Color("#ffd58a") if ripe or lvl == 0 else EDGE))
-		b.pressed.connect(func(): if choice_t <= 0: g.take(i))
-		var v := column(b)
-		v.add_child(text("эволюция" if ripe else "оружие" if gun else "хлам", 13, Color("#ffb347") if gun else Color("#a8e6f0")))
-		v.add_child(picture(u.seg if ripe else u.art, 104 if ripe else 78))
-		v.add_child(text(u.n, 24, INK))
-		v.add_child(plain(u.d if ripe or lvl == 0 or not gun else capital(u.r[lvl - 1]) + ".", 17))
-		if not ripe:
-			v.add_child(text("новое оружие" if lvl == 0 and gun else "новый хлам" if lvl == 0 else "●".repeat(lvl) + "○".repeat(Kit.top(k) - lvl), 16, Color("#ffd58a") if lvl == 0 else ACC))
-			v.add_child(recipe(k))
-		v.add_child(text(str(i + 1), 15, DIM))
-		if g.bonus.can_ban():
-			var box := VBoxContainer.new()
-			box.add_theme_constant_override("separation", 8)
-			box.add_child(b)
-			var away := button("Изгнать (Shift+%d) · %d" % [i + 1, g.bonus.bans], 13)
-			away.focus_mode = Control.FOCUS_NONE
-			away.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-			away.pressed.connect(func(): if choice_t <= 0: g.bonus.ban(i))
-			box.add_child(away)
-			choice_row.add_child(box)
-		else:
-			choice_row.add_child(b)
-	reroll.visible = g.swaps > 0 and not ripe
-	reroll.text = "Другие карточки (R): осталось %d" % g.swaps
-
-## Пасть набралась опыта: чем она обрастёт.
-func show_maw() -> void:
-	choice_t = 0.45
-	var tail: bool = g.offer[0].begins_with("maw_tail_")
-	choice_title.text = "Вторая пасть: кто вырастет на хвосте?" if tail else "%s: что отрастит пасть%s?" % [Kit.WORMS[g.maws.owner("head" if g.maws.tail == "" else "tail")].n, " на хвосте" if g.maws.tail != "" else ""]
-	for i in g.offer.size():
-		var u: Dictionary = g.maws.card(g.offer[i].trim_prefix("maw_"))
-		var b := button("", 16)
-		b.custom_minimum_size = Vector2(300, 300)
-		b.focus_mode = Control.FOCUS_NONE
-		b.add_theme_stylebox_override("normal", style(Color("#4a3350"), Color("#ffb3d1")))
-		b.pressed.connect(func(): if choice_t <= 0: g.take(i))
-		var v := column(b)
-		v.add_child(text("хвост" if tail else "пасть", 13, Color("#ffb3d1")))
-		v.add_child(picture(u.art, 96))
-		v.add_child(text(u.n.replace(" на хвосте", ""), 24, INK))
-		v.add_child(plain(u.d, 17))
-		v.add_child(text(str(i + 1), 15, DIM))
-		choice_row.add_child(b)
-	reroll.visible = false
-
-func capital(t: String) -> String:
-	return t[0].to_upper() + t.substr(1)
-
-## Строка рецепта: пара и что из неё выйдет. Золотая, если пара уже есть.
-func recipe(k: String) -> Label:
-	var gun := Kit.WEAPONS.has(k)
-	var all: Array = g.arms.mates(k)
-	if all.is_empty():
-		return text("", 13, DIM)
-	# пар бывает две: показываем ту, что уже взята, иначе открытую
-	all.sort_custom(func(a, b): return rate(a) > rate(b))
-	var mate: String = all[0]
-	var own: bool = g.up(mate) > 0
-	var t := "+ %s%s = %s" % [Kit.item(mate).n, " (есть)" if own else "", Kit.WEAPONS[k if gun else mate].evo.n]
-	if not g.arms.unlocked(mate):
-		t = "+ %s (закрыто: %s)" % [Kit.item(mate).n, Kit.item(mate).lock.t]
-	var l := text(t, 14, Color("#ffd58a") if own else DIM)
-	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	return l
-
+## Насколько пара близко: 2 — взята, 1 — открыта.
 func rate(k: String) -> int:
 	return 2 if g.up(k) > 0 else int(g.arms.unlocked(k))
 
@@ -527,11 +462,19 @@ func show_run() -> void:
 	den.visible = false
 	pause.visible = false
 	run.visible = true
+	quiet()
 	msg.text = ""
 	msg_t = 0.0
 
+## Пока выбираешь или стоит пауза, полоски захода не мешают.
+func quiet() -> void:
+	run.modulate.a = 0.0 if not g.classic and (choice.visible or pause.visible) else 1.0
+
 func show_pause(on: bool) -> void:
 	pause.visible = on
+	quiet()
+	if on and rest:
+		rest.fill()
 	spent.text = "Заход идёт %d:%02d" % [int(g.clock) / 60, int(g.clock) % 60]
 	skip.visible = g.lesson.on
 
@@ -587,13 +530,13 @@ func tick(dt: float) -> void:
 		elif g.clock < 16:
 			tip.text = "В воздухе отпусти кнопку и нажми снова: рывок к курсору. Наелся — рывок вернулся"
 		elif not g.classic and g.clock < 26:
-			tip.text = "Ешь людей и дома: жёлтая полоса даёт уровень, а с ним оружие или хлам"
+			tip.text = "Ешь людей и дома: полоса у верхнего края даёт уровень, а с ним оружие или хлам"
 		elif not g.classic and g.clock < 36:
 			tip.text = "Внизу тоже есть еда: самородки, корни жизни и лакуны с личинками"
 		elif not g.classic and g.clock < 48:
 			tip.text = "Жёлтые ромбы на карте внизу — узлы: убей сторожа и забери оружие или хлам"
 		elif not g.classic and g.clock < 64:
-			tip.text = "Ешь пастью: слева вверху растут её опыт и обжорство. Опыт даёт улучшение, обжорство — Бешенство"
+			tip.text = "Ешь пастью: её опыт слева вверху даёт улучшение, а обжорство под здоровьем — Бешенство"
 	elif g.town > 0 and g.town_time < 12:
 		tip.text = g.map.rule
 	bar.queue_redraw()
@@ -601,6 +544,9 @@ func tick(dt: float) -> void:
 
 ## Сверху здоровье, под ним рост и серия; по бокам город и корм.
 func draw_bar() -> void:
+	if not g.classic:
+		face.draw()
+		return
 	var W: float = bar.size.x
 	var wd := minf(560, W * 0.45)
 	var x := (W - wd) / 2
@@ -657,8 +603,6 @@ func draw_bar() -> void:
 	if not g.lesson.on:
 		draw_anger()
 	draw_perks()
-	if not g.classic:
-		draw_grown()
 	if g.rec.on():
 		bar.draw_circle(Vector2(30, bar.size.y - 24), 5, RED)
 		put("запись плейтеста · B — скучно", 42, bar.size.y - 18, 330, 15, DIM, HORIZONTAL_ALIGNMENT_LEFT)
@@ -673,11 +617,11 @@ func edges(a: float) -> void:
 		bar.draw_polygon(PackedVector2Array(q), PackedColorArray([on, on, no, no]))
 
 ## Один край экрана, густой у кромки.
-func rim(side: String, a: float, deep: float) -> void:
+func rim(side: String, a: float, deep: float, col := RED) -> void:
 	var W: float = bar.size.x
 	var H: float = bar.size.y
-	var on := Color(RED, a)
-	var no := Color(RED, 0)
+	var on := Color(col, a)
+	var no := Color(col, 0)
 	var q: Array = {
 		"left": [Vector2(0, 0), Vector2(0, H), Vector2(deep, H), Vector2(deep, 0)],
 		"right": [Vector2(W, 0), Vector2(W, H), Vector2(W - deep, H), Vector2(W - deep, 0)],
@@ -722,14 +666,11 @@ func draw_anger() -> void:
 		if k > 0:
 			var hot := RED.lerp(Color("#ffb347"), 0.35 + 0.35 * sin(g.now * 7 + i)) if a >= 5 else RED
 			bar.draw_circle(c, 8.5 * k, hot)
-	put("злость" if a < 5 else "злость ×%d" % int(a), 168, 38, 160, 15, RED if a >= 1 else DIM, HORIZONTAL_ALIGNMENT_LEFT)
+	put(("злость" if a < 5 else "злость ×%d" % int(a)) + (" · тяжёлый" if g.hard else ""), 168, 38, 200, 15, RED if a >= 1 or g.hard else DIM, HORIZONTAL_ALIGNMENT_LEFT)
 
 ## Места под органы слева: ранг цифрой, у выбравшего развилку золотая рамка и её картинка.
 ## У гибрида в месте два органа, у закрытого места — уровень, на котором оно откроется.
 func draw_perks() -> void:
-	if not g.classic:
-		draw_kit()
-		return
 	var own: Array = g.fuse.cells()
 	var open: int = maxi(own.size(), Tune.slots(g.level))
 	for i in maxi(own.size(), Tune.SLOT_AT.size()):
@@ -763,70 +704,6 @@ func draw_perks() -> void:
 		if g.up(k) > 1:
 			put(str(g.up(k)), at.x, at.y + 28, sz.x, 12, ACC, HORIZONTAL_ALIGNMENT_RIGHT)
 
-## Слева два столбика по шесть мест: оружие и хлам. Золотая рамка — эволюция, мигает — созрело и ждёт вожака.
-func draw_kit() -> void:
-	var ripe: Array = g.arms.ready()
-	for col in 2:
-		var own: Array = g.arms.weapons() if col == 0 else g.arms.junk()
-		for i in Kit.SLOTS:
-			var at := Vector2(22 + col * 46, 58 + i * 36)
-			var sz := Vector2(42, 32)
-			bar.draw_rect(Rect2(at, sz), Color(BG, 0.7 if i < own.size() else 0.35))
-			if i >= own.size():
-				bar.draw_rect(Rect2(at, sz), Color(EDGE, 0.5), false, 1.0)
-				continue
-			var k: String = own[i]
-			var gold: bool = g.arms.evolved(k)
-			var edge := Color("#ffd58a") if gold else Color(EDGE, 0.9)
-			if ripe.has(k):
-				edge = Color("#ffd58a", 0.5 + 0.5 * sin(g.now * 6))
-			bar.draw_rect(Rect2(at, sz), edge, false, 2.0)
-			var t := Art.tex(g.arms.look(k).art)
-			if t:
-				var s: Vector2 = t.get_size() * minf(30.0 / t.get_width(), 25.0 / t.get_height())
-				bar.draw_texture_rect(t, Rect2(at + Vector2(21, 14) - s / 2, s), false)
-			if not gold:
-				for n in Kit.top(k):
-					bar.draw_rect(Rect2(at + Vector2(4 + n * 7, 27), Vector2(5, 3)), ACC if n < g.up(k) else EDGE)
-
-	draw_maws()
-
-## Справа от мест: головы, своя и на хвосте, с тем, что уже выросло, и две шкалы — опыт пасти и обжорство.
-func draw_maws() -> void:
-	var m = g.maws
-	var at := Vector2(122, 58)
-	var mad: bool = m.feasting()
-	var done: bool = m.options().is_empty()
-	var hot := Color("#ffb3d1").lerp(Color("#ffd58a"), 0.5 + 0.5 * sin(g.now * 9))
-	bar.draw_rect(Rect2(at, Vector2(160, 54 if done else 68)), Color(BG, 0.7))
-	bar.draw_rect(Rect2(at, Vector2(160, 54 if done else 68)), hot if mad or m.ready else Color(EDGE, 0.9), false, 2.0)
-	for i in 2:
-		var place: String = ["head", "tail"][i]
-		var who: String = m.owner(place)
-		if who == "":
-			continue
-		var c := at + Vector2(24 + i * 78, 18)
-		var pop: float = 1.0 + (0.5 * maxf(0.0, 1.0 - absf(m.fresh.t - 3.9) * 3.0) if not m.fresh.is_empty() else 0.0)
-		picture_at(Kit.WORMS[who].head, c, 36 * pop, 27 * pop)
-		var n := 0
-		for k in Kit.MAWS[who]:
-			var p := c + Vector2(27 + n * 17, 0)
-			bar.draw_circle(p, 7.5, Color("#4a3a5e") if m.has(place, k) else Color(EDGE, 0.8))
-			if m.has(place, k):
-				picture_at(Kit.MAWS[who][k].art, p, 13, 13)
-			n += 1
-	var y: float = at.y + 43
-	if not done:
-		gauge("пасть", at.x + 8, y, clampf(m.lore / m.grow_need(), 0, 1), Color("#a6ed91"))
-		y += 14
-	gauge("бешенство" if mad else "укуси!" if m.ready else "обжорство", at.x + 8, y, m.left / m.sec() if mad else 1.0 if m.ready else clampf(m.full / m.need(), 0, 1), hot if mad or m.ready else Color("#ff8fbf"))
-
-func gauge(t: String, x: float, y: float, k: float, col: Color) -> void:
-	put(t, x, y + 4, 70, 11, col, HORIZONTAL_ALIGNMENT_LEFT)
-	bar.draw_rect(Rect2(x + 70, y - 4, 74, 8), BG)
-	bar.draw_rect(Rect2(x + 71, y - 3, 72, 6), EDGE)
-	bar.draw_rect(Rect2(x + 71, y - 3, 72 * k, 6), col)
-
 func picture_at(art: String, c: Vector2, w: float, h: float, tint := Color.WHITE) -> void:
 	var t := Art.tex(art)
 	if t:
@@ -840,7 +717,7 @@ func draw_grown() -> void:
 		return
 	var u: Dictionary = g.maws.card(f.k)
 	var c := Vector2(bar.size.x / 2, 176)   # не заслоняет червя: в это время он беснуется
-	var home := Vector2(160, 76)
+	var home := Vector2(122, 50)
 	if f.t > 3.4:
 		var k: float = ease(clampf((f.t - 3.4) / 0.5, 0, 1), 2.0)
 		if k < 1.0:
@@ -862,7 +739,10 @@ func draw_map(W: float) -> void:
 	var x := (W - wd) / 2
 	var y: float = bar.size.y - 16
 	var k: float = wd / g.right()
-	bar.draw_rect(Rect2(x - 6, y - 32, wd + 12, 40), Color(BG, 0.75))
+	if g.classic:
+		bar.draw_rect(Rect2(x - 6, y - 32, wd + 12, 40), Color(BG, 0.75))
+	else:
+		face.box(bar, Rect2(x - 8, y - 32, wd + 16, 40), face.DARK, Color(BG, 0))
 	for c in g.city.cols:
 		if not c.list.is_empty():
 			var h: float = c.list.size() * 1.6

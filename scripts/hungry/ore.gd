@@ -36,6 +36,7 @@ func earn(p: Vector2, n: float, burst := false) -> void:
 	if g.classic:
 		g.learn(n)
 		return
+	n *= g.hard_k("ore")
 	var now: float = n * (Kit.ORE.bite if g.maws.chewing else 0.0)
 	pay(now)
 	pile += n - now

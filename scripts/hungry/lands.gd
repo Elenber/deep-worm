@@ -53,7 +53,7 @@ func reset() -> void:
 	when = 0.0
 	if g.classic:
 		return
-	when = Kit.TOWNS[g.town].get("at", Kit.NUM.boss_at) if Kit.known(g.town) else Kit.NUM.boss_at
+	when = (Kit.TOWNS[g.town].get("at", Kit.NUM.boss_at) if Kit.known(g.town) else Kit.NUM.boss_at) * g.hard_k("when")
 	if rails():
 		for d in Kit.LANDS.metro.deep:
 			tunnel(d)

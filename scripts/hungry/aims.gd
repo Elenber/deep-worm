@@ -118,6 +118,9 @@ static func mmss(t: float) -> String:
 
 ## Рисует панель. Ширина такая, чтобы не задеть полоску здоровья.
 func paint() -> void:
+	if not g.classic:
+		low = hud.face.goals(pane)
+		return
 	var W: float = pane.size.x
 	var wd := minf(300, (W - minf(560, W * 0.45)) / 2 - 32)
 	var y := 16.0

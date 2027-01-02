@@ -245,5 +245,49 @@ func run() -> void:
 	game.hud.tick(0.016)
 
 	game.finish()
+
+	# ---------- экраны ----------
+	fresh({"thorn": 2, "turret": 5, "weight": 1})
+	var nest = game.hud.nest
+	game.picks = 1
+	game.ask()
+	check(game.hud.choice.visible and game.hud.run.modulate.a == 0.0 and game.hud.picks.below.get_child_count() == 1, "на выборе полоски спрятаны, внизу своё")
+	game.take(0)
+	check(game.hud.run.modulate.a == 1.0, "после выбора полоски вернулись")
+	game.hud.show_pause(true)
+	check(game.hud.rest.guns.get_child_count() >= 2 and game.hud.pause.visible, "на паузе видно собранное")
+	game.hud.show_pause(false)
+	game.save.food = 5000
+	game.clock = 100.0
+	game.finish()
+	check(nest.tally.visible and game.hud.den.visible, "после захода — итоги")
+	nest.tally.shop_b.pressed.emit()
+	check(not nest.tally.visible and nest.tab == 1, "из итогов — в апгрейды")
+	nest.deal = "xp"
+	nest.fill_shop()
+	var had: int = game.rank("xp")
+	nest.offer.get_child(nest.offer.get_child_count() - 1).pressed.emit()
+	check(game.rank("xp") == had + 1, "апгрейд куплен кнопкой справа: " + nest.gives("xp", had + 1))
+	for k in Kit.META:
+		for n in Kit.META[k].max + 1:
+			check(nest.gives(k, n) != "", "%s, ранг %d" % [k, n]) if nest.gives(k, n) == "" or "%" in nest.gives(k, n).replace("% ", "").trim_suffix("%") and k != "fury" else null
+	game.hud.show_den()
+	check(not nest.tally.visible, "второй раз итоги не показываются")
+	for w in Kit.WORMS: nest.tell_worm(w)
+	for t in Kit.LINE + Kit.SECRETS: nest.tell_town(t)
+	nest.show_tab(2)
+	for k in Kit.WEAPONS.keys() + Kit.JUNK.keys() + Kit.WORMS.keys() + Kit.RELICS.keys(): nest.tell(k)
+	game.save.runs = 0
+	nest.show_tab(0)
+	check(nest.hello.visible and not nest.hunt.visible, "в первый раз — правила вместо выбора")
+	game.save.runs = 5
+	for sz in [Vector2i(1280, 720), Vector2i(1024, 768), Vector2i(1920, 800)]:
+		root.size = sz
+		for i in 3:
+			nest.show_tab(i)
+			await process_frame
+			await process_frame
+			var view: Rect2 = Rect2(Vector2.ZERO, root.get_visible_rect().size)
+			check(view.grow(1).encloses(nest.pages[i].get_child(0).get_global_rect()), "вкладка %d помещается в %s" % [i, sz])
 	print("Готово, ошибок: %d" % bad)
 	quit(1 if bad else 0)

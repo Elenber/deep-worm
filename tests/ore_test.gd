@@ -149,6 +149,6 @@ func run() -> void:
 	game.step(0.016)
 	check(game.boss.on, "в Столице Царь-червь выходит сам")
 	game.finish()
-	check(game.hud.nest.town_box.get_child_count() == 5 and game.hud.nest.go.text.contains("→"), "в логове города и понятная кнопка: " + game.hud.nest.go.text)
+	check(game.hud.nest.town_box.get_child_count() == 10 and game.hud.nest.go_say.text.contains("→"), "в логове города и понятная кнопка: " + game.hud.nest.go_say.text)
 	print("Готово, ошибок: %d" % bad)
 	quit(bad)

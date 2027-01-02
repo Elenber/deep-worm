@@ -50,7 +50,7 @@ func wall() -> float:
 	return 1.0 + minf(a, 5.0 + a * 0.35) * Tune.ANGER_WALL * g.map.get("wall", 1.0)
 
 func tough() -> float:
-	return 1.0 + anger * Tune.ANGER_HP
+	return (1.0 + anger * Tune.ANGER_HP) * g.hard_k("foe")
 
 ## Прибавка за долгую осаду.
 func late() -> float:
@@ -66,7 +66,7 @@ func leave() -> void:
 
 ## Насколько подросли стаи и вожаки: 0 — как в начале, 1 — в полную силу.
 func grown() -> float:
-	return 1.0 if chase else clampf((g.town_time / g.num("drag_out", 1.0) - Tune.GROWN.at) / Tune.GROWN.time, 0.0, 1.0)
+	return 1.0 if chase else clampf((g.town_time * g.hard_k("anger") / g.num("drag_out", 1.0) - Tune.GROWN.at) / Tune.GROWN.time, 0.0, 1.0)
 
 func step(dt: float) -> void:
 	if g.map.has("calm"):
@@ -76,7 +76,7 @@ func step(dt: float) -> void:
 			crawl(hunters[i], dt)
 		anger = 2.0 + g.lands.round
 		return
-	anger = base + g.city.share() * g.num("anger_city", Tune.ANGER_CITY) + g.town_time / g.num("anger_time", Tune.ANGER_TIME) + late()
+	anger = base + g.city.share() * g.num("anger_city", Tune.ANGER_CITY) + g.town_time * g.hard_k("anger") / g.num("anger_time", Tune.ANGER_TIME) + late()
 	if int(anger) > star:
 		star = int(anger)
 		if star < Tune.ANGER_SAY.size():
@@ -105,7 +105,7 @@ func step(dt: float) -> void:
 	watch_sky(dt)
 	wave_cd -= dt
 	if wave_cd <= 0:
-		wave_cd = maxf(4.5, 10.0 - anger * 0.5) * ((1.6 if g.classic else 2.6) if g.boss.on else 1.0)
+		wave_cd = maxf(4.5, 10.0 - anger * 0.5) * ((1.6 if g.classic else 2.6) if g.boss.on else 1.0) * g.hard_k("wave")
 		wave += 1
 		send()
 	for i in range(hunters.size() - 1, -1, -1):
@@ -323,7 +323,7 @@ func crawl(h: Dictionary, dt: float) -> void:
 			aim = g.segs[i]
 	var want: float = (aim - h.p).angle() + (PI if h.rest > 0 else 0.0)
 	if h.p.y > g.line_at(h.p.x):
-		var sp: float = (Tune.HUNTER.speed + anger * 7.0) * (1.7 if h.dash < 0 else 1.0) * (0.8 if h.has("sort") else 1.0)
+		var sp: float = (Tune.HUNTER.speed + anger * 7.0) * (1.7 if h.dash < 0 else 1.0) * (0.8 if h.has("sort") else 1.0) * g.hard_k("fast")
 		h.a += clampf(wrapf(want - h.a, -PI, PI), -3.0 * dt, 3.0 * dt)
 		h.v = h.v.lerp(Vector2.from_angle(h.a) * sp, minf(1.0, 8 * dt))
 		g.carve(h.p + Vector2.from_angle(h.a) * 8, 3)

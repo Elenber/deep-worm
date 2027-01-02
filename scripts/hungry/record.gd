@@ -100,7 +100,7 @@ func end(how: String) -> void:
 	if file == null:
 		return
 	snap()
-	note("end", {"how": how, "by": g.hurt_by if how == "death" else "", "town": g.town, "lvl": g.level, "hits": g.hits, "events": g.events.done, "killed": g.killed,
+	note("end", {"how": how, "hard": g.hard, "by": g.hurt_by if how == "death" else "", "town": g.town, "lvl": g.level, "hits": g.hits, "events": g.events.done, "killed": g.killed,
 		"goals": g.goals.done, "form": g.form.kind, "path": g.form.path, "perks": g.perks, "evo": g.arms.evo.keys(), "tail": g.maws.tail, "maw": g.maws.ups.keys(), "fused": g.maws.fused, "agony": g.agony.used, "food": roundi(g.food), "got": roundi(g.ore.got), "fell": roundi(g.ore.fell), "took": roundi(g.ore.took), "pay": g.pay()})
 	file = null
 
